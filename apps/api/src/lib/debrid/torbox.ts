@@ -2,6 +2,7 @@ import type { StreamAudioTrack, StreamSource } from '@arrflix/shared';
 import {
   groupTracksByLanguage,
   hasUnsafeOrNonFeatureTags,
+  isFailedDownloadState,
   isSecondaryTrack,
   normalizeTrackLanguage,
   trackLanguageLabel,
@@ -150,7 +151,8 @@ export function pickPreferredAudioArrayIndex(tracks: StreamAudioTrack[], preferr
 
 function mapItem(raw: TorBoxRawItem, kind: DebridKind): DebridItem {
   const progress = Number(raw.progress || 0);
-  const ready = raw.download_present ?? Boolean(raw.download_finished || raw.cached || progress >= 1);
+  const present = raw.download_present ?? Boolean(raw.download_finished || raw.cached || progress >= 1);
+  const state = raw.download_state || (present ? 'completed' : 'downloading');
   return {
     id: String(raw.id),
     kind,
@@ -158,8 +160,8 @@ function mapItem(raw: TorBoxRawItem, kind: DebridKind): DebridItem {
     name: raw.name || 'Unnamed item',
     sizeBytes: Number(raw.size || 0),
     progress,
-    state: raw.download_state || (ready ? 'completed' : 'downloading'),
-    ready,
+    state,
+    ready: present && !isFailedDownloadState(state),
     downloadSpeed: Number(raw.download_speed || 0),
     uploadSpeed: Number(raw.upload_speed || 0),
     seeds: Number(raw.seeds || 0),
@@ -274,46 +276,38 @@ export class TorBoxProvider implements DebridProvider {
     return { id: String(createdId), queued: createdId === json.data?.queued_id, hash: json.data?.hash };
   }
 
-  async findByHash(kind: DebridKind, hash: string): Promise<DebridItem | null> {
-    const res = await fetch(`${this.base}${listEndpoint(kind)}?bypass_cache=true&files=true&limit=100`, {
+  private async readDownloadLookup<T>(path: string, singleItem = false): Promise<T | null> {
+    const res = await fetch(`${this.base}${path}`, {
       headers: this.headers(),
       signal: AbortSignal.timeout(DEBRID_REQUEST_TIMEOUT_MS),
     });
-    if (!res.ok) return null;
-    const json = (await res.json()) as TorBoxEnvelope<TorBoxRawItem[] | null>;
-    if (!json.success || !Array.isArray(json.data)) return null;
+    if (singleItem && res.status === 404) return null;
+    if (!res.ok) throw new Error(`TorBox download lookup failed (${res.status}).`);
+    const json = (await res.json()) as TorBoxEnvelope<T | null>;
+    if (singleItem && json.error === 'ITEM_NOT_FOUND') return null;
+    if (!json.success) throw new Error('TorBox could not look up downloads.');
+    return json.data;
+  }
+
+  async findByHash(kind: DebridKind, hash: string): Promise<DebridItem | null> {
+    const items = await this.readDownloadLookup<TorBoxRawItem[]>(`${listEndpoint(kind)}?bypass_cache=true&files=true&limit=100`);
+    if (!Array.isArray(items)) throw new Error('TorBox did not return a download list.');
     const target = hash.toLowerCase();
-    const raw = json.data.find((d) => d.hash?.toLowerCase() === target);
+    const raw = items.find((d) => d.hash?.toLowerCase() === target);
     return raw ? mapItem(raw, kind) : null;
   }
 
   private async fetchById(kind: DebridKind, id: number): Promise<DebridItem | null> {
-    const res = await fetch(`${this.base}${listEndpoint(kind)}?id=${id}&bypass_cache=true&files=true`, {
-      headers: this.headers(),
-      signal: AbortSignal.timeout(DEBRID_REQUEST_TIMEOUT_MS),
-    });
-    if (res.status === 404) return null;
-    if (!res.ok) throw new Error(`TorBox download lookup failed (${res.status}).`);
-    const json = (await res.json()) as TorBoxEnvelope<TorBoxRawItem | TorBoxRawItem[] | null>;
-    if (!json.success || !json.data) return null;
-    const raw = Array.isArray(json.data)
-      ? json.data.find((record) => record.id === id)
-      : json.data.id === id ? json.data : undefined;
+    const data = await this.readDownloadLookup<TorBoxRawItem | TorBoxRawItem[]>(`${listEndpoint(kind)}?id=${id}&bypass_cache=true&files=true`, true);
+    if (!data) return null;
+    const raw = Array.isArray(data) ? data.find((record) => record.id === id) : data.id === id ? data : undefined;
     return raw ? mapItem(raw, kind) : null;
   }
 
   private async fetchQueued(kind: DebridKind, id: number): Promise<TorBoxQueuedRecord | null> {
-    const res = await fetch(`${this.base}/v1/api/queued/getqueued?id=${id}&type=${kind}&bypass_cache=true`, {
-      headers: this.headers(),
-      signal: AbortSignal.timeout(DEBRID_REQUEST_TIMEOUT_MS),
-    });
-    if (res.status === 404) return null;
-    if (!res.ok) throw new Error(`TorBox queue lookup failed (${res.status}).`);
-    const json = (await res.json()) as TorBoxEnvelope<TorBoxQueuedRecord | TorBoxQueuedRecord[] | null>;
-    if (!json.success || !json.data) return null;
-    return Array.isArray(json.data)
-      ? (json.data.find((record) => record.id === id) ?? null)
-      : json.data.id === id ? json.data : null;
+    const data = await this.readDownloadLookup<TorBoxQueuedRecord | TorBoxQueuedRecord[]>(`/v1/api/queued/getqueued?id=${id}&type=${kind}&bypass_cache=true`, true);
+    if (!data) return null;
+    return Array.isArray(data) ? (data.find((record) => record.id === id) ?? null) : data.id === id ? data : null;
   }
 
   async getById(kind: DebridKind, id: string, hint: DebridLookupHint = {}): Promise<DebridItem | null> {

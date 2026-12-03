@@ -1,4 +1,4 @@
-import type { StreamResolveReadyResponse } from '@arrflix/shared';
+import { DOWNLOAD_FAILED, type StreamResolveReadyResponse } from '@arrflix/shared';
 import { applyD1Migrations } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -218,7 +218,11 @@ describe('unplayable releases', () => {
     expect((await resolve(`torrentio_${'c3'.repeat(20)}_0`)).status).toBe(404);
   });
 
-  it('lets an explicit early search consider retail-labeled releases of an unreleased movie', async () => {
+  it('filters prerelease retail claims in both searches and keeps theater captures eligible', async () => {
+    const webRelease = 'Early Test (2099) 1080p AMZN WEB-DL DDP5 1 H 264.mkv';
+    const capture = 'Early.Test.2099.1080p.HDCAM.mkv';
+    let includeCapture = false;
+    const lookups: string[] = [];
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = new URL(String(input instanceof Request ? input.url : input));
       if (url.hostname === 'api.themoviedb.org') {
@@ -230,13 +234,18 @@ describe('unplayable releases', () => {
       }
       if (url.hostname === 'torrentio.strem.fun') {
         return Response.json({ streams: [
-          { name: 'Torrentio\n1080p', title: 'Early.Test.2099.1080p.WEB-DL.x264-LEAK.mkv\n👤 40 💾 4 GB', infoHash: GOOD, behaviorHints: { filename: 'Early.Test.2099.1080p.WEB-DL.x264-LEAK.mkv', videoSize: 4e9 } },
+          { name: 'Torrentio\n1080p', title: webRelease, infoHash: ZIP, behaviorHints: { filename: webRelease, videoSize: 4e9 } },
+          ...(includeCapture ? [{ name: 'Torrentio\n1080p', title: capture, infoHash: GOOD, behaviorHints: { filename: capture, videoSize: 4e9 } }] : []),
         ] });
       }
-      if (url.pathname.endsWith('/torrents/checkcached')) return Response.json({ success: true, data: { [GOOD]: {} } });
-      if (url.pathname.endsWith('/torrents/mylist')) {
-        return Response.json({ success: true, data: [{ id: 3, hash: GOOD, name: 'leak', size: 4e9, progress: 1, download_finished: true, download_present: true, files: [{ id: 0, name: 'Early.Test.2099.1080p.WEB-DL.x264-LEAK.mkv', size: 4e9 }] }] });
+      if (url.pathname.endsWith('/torrents/checkcached')) {
+        lookups.push(url.searchParams.get('hash') ?? '');
+        return Response.json({ success: true, data: { [GOOD]: {}, [ZIP]: {} } });
       }
+      if (url.pathname.endsWith('/torrents/mylist')) {
+        return Response.json({ success: true, data: [{ id: 3, hash: GOOD, name: capture, size: 4e9, progress: 1, download_finished: true, download_present: true, files: [{ id: 0, name: capture, size: 4e9 }] }] });
+      }
+      if (url.pathname.endsWith('/torrents/createtorrent')) lookups.push('create');
       if (url.pathname.endsWith('/stream/createstream')) {
         return Response.json({ success: true, data: { hls_url: 'https://cdn.example.test/e.m3u8', metadata: { video: { duration: '7200' } } } });
       }
@@ -248,7 +257,41 @@ describe('unplayable releases', () => {
     }), env as unknown as AppBindings);
     expect((await resolve()).status).toBe(404);
     const early = await resolve(true);
-    expect(early.status).toBe(200);
-    expect((await early.json<StreamResolveReadyResponse>()).selectedSource.infoHash).toBe(GOOD);
+    expect(early.status).toBe(404);
+    await expect(early.json()).resolves.toMatchObject({ code: 'NO_SOURCES_FOUND', error: expect.stringContaining('January 1, 2099') });
+    expect(lookups).toEqual([]);
+
+    includeCapture = true;
+    const found = await resolve(true);
+    expect(found.status).toBe(200);
+    expect(await found.json<StreamResolveReadyResponse>()).toMatchObject({ selectedSource: { infoHash: GOOD }, alternatives: [] });
+    expect(lookups.length).toBeGreaterThan(0);
+    expect(lookups.every((lookup) => lookup === GOOD)).toBe(true);
+  });
+
+  it('reports confirmed debrid download failures without attempting playback', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = new URL(String(input instanceof Request ? input.url : input));
+      if (url.pathname.endsWith('/torrents/mylist')) {
+        return Response.json({ success: true, data: {
+          id: 5111, hash: ZIP, progress: 1, download_finished: true, download_state: 'failed (uploading)',
+        } });
+      }
+      if (url.pathname.endsWith('/torrents/info/5111')) {
+        return Response.json({ id: '5111', hash: ZIP, progress: 0, status: 'dead' });
+      }
+      throw new Error(`Unexpected fetch: ${url.pathname}`);
+    });
+    const request = () => new Request('http://localhost/api/stream/status/5111?mediaType=torrent');
+    const bindings = env as unknown as AppBindings;
+
+    const torBox = await app.fetch(request(), bindings);
+    expect(torBox.status).toBe(200);
+    await expect(torBox.json()).resolves.toMatchObject({ downloadState: 'failed (uploading)', ready: false, playbackUrl: null });
+
+    const realDebrid = await app.fetch(request(), { ...bindings, DEBRID_PROVIDER: 'realdebrid', REALDEBRID_API_KEY: 'test-key' });
+    expect(realDebrid.status).toBe(409);
+    await expect(realDebrid.json()).resolves.toMatchObject({ code: DOWNLOAD_FAILED });
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
   });
 });

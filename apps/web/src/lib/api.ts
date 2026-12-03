@@ -265,11 +265,12 @@ export const api = {
     mediaType: 'torrent' | 'usenet',
     season?: number,
     episode?: number,
+    signal?: AbortSignal,
   ) => {
     const params = new URLSearchParams({ mediaType });
     if (season !== undefined) params.set('season', String(season));
     if (episode !== undefined) params.set('episode', String(episode));
-    return requestJson<DownloadStatus>(`/api/stream/status/${encodeURIComponent(downloadId)}?${params.toString()}`);
+    return requestJson<DownloadStatus>(`/api/stream/status/${encodeURIComponent(downloadId)}?${params.toString()}`, { signal });
   },
   sendStreamHeartbeat: (infoHash?: string | null) =>
     infoHash

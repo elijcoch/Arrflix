@@ -124,10 +124,7 @@ export interface StreamResolveRequest {
   imdbId?: string | null;
   title?: string;
   year?: number | null;
-  /**
-   * The viewer asked to look for an early copy of a title that isn't out yet (a premiere or screening
-   * capture, or a leak). Releases claiming a retail source are then allowed too.
-   */
+  /** The viewer explicitly started a search for an upcoming title. */
   searchEarly?: boolean;
 }
 
@@ -179,6 +176,13 @@ export interface DownloadStatus {
   selectedAudioIndex?: number;
   file?: PlaybackFile;
   error?: string;
+}
+
+/** Error code when the provider confirms this download has failed. */
+export const DOWNLOAD_FAILED = 'DOWNLOAD_FAILED';
+
+export function isFailedDownloadState(state: string): boolean {
+  return /\b(failed|error|cancelled|canceled|missing|expired)\b/i.test(state.replace(/_/g, ' '));
 }
 
 export type StreamQualityWarningReason = 'theater_cam' | 'below_1080p';
@@ -263,6 +267,7 @@ export function describeDownloadStage(download: {
   isTorrent?: boolean;
 }): string {
   const state = download.state || '';
+  if (isFailedDownloadState(state)) return 'Download failed';
   if (download.progress >= 1 || /\b(uploading|completed?|cached|seeding)\b/i.test(state)) return 'Download finished. Preparing the stream…';
   if (/meta|checking/i.test(state)) return 'Getting the release details…';
   if (/queued|pending/i.test(state)) return 'Queued, starting in a moment…';

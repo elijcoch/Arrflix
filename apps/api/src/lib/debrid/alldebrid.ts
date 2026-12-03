@@ -2,6 +2,7 @@ import type { StreamSource } from '@arrflix/shared';
 import type { AppBindings } from '../../types';
 import {
   buildMagnet,
+  DebridDownloadFailedError,
   DEBRID_REQUEST_TIMEOUT_MS,
   isPlaceholderSecret,
   type DebridAddResult,
@@ -146,7 +147,7 @@ export class AllDebridProvider implements DebridProvider {
 
   private async withFiles(magnet: AdMagnet): Promise<DebridItem> {
     if ((magnet.statusCode ?? 0) >= 5) {
-      throw new Error(`AllDebrid could not download this release (${magnet.status ?? 'error'}). Try another source.`);
+      throw new DebridDownloadFailedError(`AllDebrid could not download this release (${magnet.status ?? 'error'}). Try another source.`);
     }
     if (magnet.statusCode !== 4) return this.toItem(magnet);
     const files = await this.files(String(magnet.id));

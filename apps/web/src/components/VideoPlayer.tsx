@@ -22,7 +22,9 @@ import {
 import {
   assessStreamQualityWarning,
   describeDownloadStage,
+  DOWNLOAD_FAILED,
   groupTracksByLanguage,
+  isFailedDownloadState,
   isSecondaryTrack,
   normalizeTrackLanguage,
   type EpisodeItem,
@@ -92,6 +94,9 @@ const FIRST_DOWNLOAD_POLL_MS = 700;
 /** No progress for this long, with nothing coming in, means the release isn't downloading. */
 const DOWNLOAD_STUCK_MS = 45_000;
 const DOWNLOAD_STATUS_GRACE_MS = 30_000;
+const DOWNLOAD_STATUS_MAX_BACKOFF_MS = 15_000;
+// This request can also prepare the stream, which takes longer than a download lookup.
+const DOWNLOAD_STATUS_TIMEOUT_MS = 90_000;
 
 export function VideoPlayer({
   target,
@@ -155,7 +160,8 @@ export function VideoPlayer({
     etaSeconds: number | null;
     downloadState: string;
   } | null>(null);
-  const [downloadIssue, setDownloadIssue] = useState<'reconnecting' | 'unavailable' | 'stuck' | null>(null);
+  const [downloadIssue, setDownloadIssue] = useState<'reconnecting' | 'connection-lost' | 'failed' | 'stuck' | null>(null);
+  const [downloadStatusCheck, setDownloadStatusCheck] = useState(0);
 
   // Player playback UI state
   const [isPlaying, setIsPlaying] = useState(false);
@@ -877,31 +883,33 @@ export function VideoPlayer({
     if (phase !== 'downloading' || !downloadMeta) return;
     let active = true;
     let timer: number;
+    let statusRequest: AbortController | undefined;
     let statusFailureSince: number | null = null;
+    let nextPollDelay = DOWNLOAD_POLL_INTERVAL_MS;
     let lastProgress = -1;
     let lastProgressAt = Date.now();
-    let polls = 0;
     const request = resolveRequest.current;
 
-    const schedule = () => { timer = window.setTimeout(poll, polls === 0 ? FIRST_DOWNLOAD_POLL_MS : DOWNLOAD_POLL_INTERVAL_MS); };
-
     const poll = async () => {
+      const controller = new AbortController();
+      statusRequest = controller;
+      const pollStartedAt = Date.now();
+      const timeout = window.setTimeout(() => controller.abort(), DOWNLOAD_STATUS_TIMEOUT_MS);
       try {
         const status = await api.getStreamStatus(
           downloadMeta.downloadId,
           downloadMeta.mediaType,
           target.season,
           target.episode,
+          controller.signal,
         );
         if (!active || resolveRequest.current !== request) return;
-        polls += 1;
-        statusFailureSince = null;
-        if (status.progress > lastProgress || status.downloadSpeed > 0) {
+        if (statusFailureSince !== null || status.progress > lastProgress || status.downloadSpeed > 0) {
           lastProgress = Math.max(lastProgress, status.progress);
           lastProgressAt = Date.now();
         }
-        const finishing = status.progress >= 1 || /\b(uploading|completed?|cached|seeding)\b/i.test(status.downloadState);
-        setDownloadIssue(!finishing && Date.now() - lastProgressAt >= DOWNLOAD_STUCK_MS ? 'stuck' : null);
+        statusFailureSince = null;
+        nextPollDelay = DOWNLOAD_POLL_INTERVAL_MS;
 
         setDownloadMeta({
           downloadId: status.downloadId,
@@ -944,16 +952,20 @@ export function VideoPlayer({
           }
           return;
         }
-        if (/\b(failed|error|cancelled|canceled)\b/i.test(status.downloadState)) {
-          setDownloadIssue('unavailable');
+        if (isFailedDownloadState(status.downloadState)) {
+          setDownloadIssue('failed');
           return;
         }
+        const finishing = status.progress >= 1 || /\b(uploading|completed?|cached|seeding)\b/i.test(status.downloadState);
+        setDownloadIssue(!finishing && Date.now() - lastProgressAt >= DOWNLOAD_STUCK_MS ? 'stuck' : null);
       } catch (err) {
         if (!active || resolveRequest.current !== request) return;
-        // The download is gone (removed as unplayable or deleted in the debrid account): move on now
-        // instead of showing "Reconnecting" for 30 seconds.
-        if (err instanceof ApiError && err.status === 404) {
-          const message = 'This release was removed from the debrid service before it finished.';
+        if (err instanceof ApiError && err.code === DOWNLOAD_FAILED) {
+          setDownloadIssue('failed');
+          return;
+        }
+        if (err instanceof ApiError && err.status === 404 && err.code === 'NOT_FOUND') {
+          const message = 'The debrid service could no longer find this download.';
           const hasAlternative = candidatePoolRef.current.some((entry) =>
             entry.id !== selectedSourceIdRef.current && !triedSourceIdsRef.current.has(entry.id),
           );
@@ -961,22 +973,26 @@ export function VideoPlayer({
           else failToErrorScreen(message);
           return;
         }
-        statusFailureSince ??= Date.now();
-        if (Date.now() - statusFailureSince >= DOWNLOAD_STATUS_GRACE_MS) {
-          setDownloadIssue('unavailable');
+        if (err instanceof ApiError && err.code === 'UNAUTHORIZED') {
+          failToErrorScreen('Your Arrflix session expired. Sign in again to resume playback.');
           return;
         }
-        setDownloadIssue('reconnecting');
+        statusFailureSince ??= pollStartedAt;
+        nextPollDelay = Math.min(nextPollDelay * 2, DOWNLOAD_STATUS_MAX_BACKOFF_MS);
+        setDownloadIssue(Date.now() - statusFailureSince >= DOWNLOAD_STATUS_GRACE_MS ? 'connection-lost' : 'reconnecting');
+      } finally {
+        window.clearTimeout(timeout);
       }
-      schedule();
+      timer = window.setTimeout(poll, nextPollDelay);
     };
 
-    schedule();
+    timer = window.setTimeout(poll, FIRST_DOWNLOAD_POLL_MS);
     return () => {
       active = false;
       window.clearTimeout(timer);
+      statusRequest?.abort();
     };
-  }, [phase, downloadMeta?.downloadId, downloadMeta?.mediaType, target.season, target.episode, handleSourceFailure, failToErrorScreen]);
+  }, [phase, downloadMeta?.downloadId, downloadMeta?.mediaType, downloadStatusCheck, target.season, target.episode, handleSourceFailure, failToErrorScreen]);
 
   const handlePlayRejection = useCallback((error: unknown) => {
     if (error instanceof DOMException && error.name === 'AbortError') return;
@@ -1443,10 +1459,11 @@ export function VideoPlayer({
   };
   const downloadPercent = Math.round(Math.min(1, Math.max(0, downloadMeta?.progress ?? 0)) * 100);
   const downloadState = downloadMeta?.downloadState ?? '';
-  const downloadLabel = downloadIssue === 'unavailable' ? 'Download unavailable'
+  const downloadLabel = downloadIssue === 'failed' ? 'Download failed'
+    : downloadIssue === 'connection-lost' ? 'Download status unavailable'
     : downloadIssue === 'reconnecting' ? 'Reconnecting to the debrid service…'
     : downloadIssue === 'stuck'
-      ? (alternateSource ? 'Nobody is sharing this release right now. Switching to another source…' : 'Nobody is sharing this release right now.')
+      ? (alternateSource ? 'Download stalled. Switching to another source…' : 'Download stalled')
     : describeDownloadStage({
       state: downloadState, progress: downloadMeta?.progress ?? 0, speed: downloadMeta?.downloadSpeed,
       seeds: downloadMeta?.seeds, isTorrent: downloadMeta?.mediaType === 'torrent',
@@ -1675,7 +1692,9 @@ export function VideoPlayer({
             </div>
 
             <p className="mt-4 text-xs text-[#B3B3B3]">
-              {downloadIssue === 'unavailable' ? 'Retry the download or choose another source.' : 'Playback starts automatically when the stream is ready.'}
+              {downloadIssue === 'failed' ? 'The debrid service could not finish this download.'
+                : downloadIssue === 'connection-lost' ? 'Arrflix will keep checking this download and resume when it’s ready.'
+                : 'Playback starts automatically when the stream is ready.'}
             </p>
 
             <div className="mt-4 flex flex-wrap justify-center gap-2">
@@ -1686,7 +1705,18 @@ export function VideoPlayer({
               >
                 Back to Browse
               </button>
-              {downloadIssue === 'unavailable' && <button type="button" onClick={retryStream} className="brand-action min-h-11 rounded px-3 text-sm font-semibold">Retry</button>}
+              {downloadIssue === 'connection-lost' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDownloadIssue('reconnecting');
+                    setDownloadStatusCheck((previous) => previous + 1);
+                  }}
+                  className="brand-action min-h-11 rounded px-3 text-sm font-semibold"
+                >
+                  Check Status
+                </button>
+              )}
               {alternateSource && (
                 <button
                   type="button"

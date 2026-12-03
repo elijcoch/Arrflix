@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import {
   audioLanguagesForTitle,
+  DOWNLOAD_FAILED,
   type MediaDetails,
   type SeasonDetails,
   type StreamResolveReadyResponse,
@@ -11,7 +12,7 @@ import { getExecutionContextSafe } from '../lib/edgeCache';
 import { resolveRequestedProfileKidsMode } from '../lib/profilePin';
 import { discoverRankedSources, resolveEpisodeIdentity, type ScrapeQuery } from '../lib/scraper';
 import { getMediaDetails, getNamesakeEpisodeTitles, getSeasonDetails, KidsRestrictedError } from '../lib/tmdb';
-import { InvalidVideoSourceError, tryGetDebridProvider } from '../lib/debrid';
+import { DebridDownloadFailedError, InvalidVideoSourceError, tryGetDebridProvider } from '../lib/debrid';
 import { selectBestVideoFile } from '../lib/ranker';
 import { findLibraryMatch, isJellyfinConfigured, libraryPlaybackUrl, libraryStreamSource } from '../lib/library/jellyfin';
 import { activeRequestProvider } from '../lib/library/requests';
@@ -196,7 +197,6 @@ streamRoutes.post('/stream/resolve', async (c) => {
       runtimeMinutes,
       isUnreleased,
       originalLanguage: details?.originalLanguage ?? null,
-      searchEarly: body.searchEarly === true,
       namesakeEpisodeTitles,
       episodeAirDate: matchedEpisode?.airDate ?? null,
       episodeRuntimeMinutes: matchedEpisode?.runtime ?? details?.runtime ?? null,
@@ -347,10 +347,10 @@ streamRoutes.get('/stream/status/:downloadId', async (c) => {
       ? c.json(status)
       : c.json({ error: `${provider.label} download not found.`, code: 'NOT_FOUND' }, 404);
   } catch (err) {
-    return c.json({
-      error: err instanceof Error && err.message ? err.message : `${provider.label} download status is temporarily unavailable.`,
-      code: 'DEBRID_UNAVAILABLE',
-    }, 503);
+    if (err instanceof DebridDownloadFailedError) {
+      return c.json({ error: `${provider.label} could not finish this download.`, code: DOWNLOAD_FAILED }, 409);
+    }
+    return c.json({ error: `${provider.label} download status is temporarily unavailable.`, code: 'DEBRID_UNAVAILABLE' }, 503);
   }
 });
 

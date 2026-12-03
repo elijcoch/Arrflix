@@ -2,6 +2,7 @@ import type { StreamSource } from '@arrflix/shared';
 import type { AppBindings } from '../../types';
 import {
   buildMagnet,
+  DebridDownloadFailedError,
   DEBRID_REQUEST_TIMEOUT_MS,
   isPlaceholderSecret,
   isVideoFileName,
@@ -134,7 +135,7 @@ export class RealDebridProvider implements DebridProvider {
 
   private failIfDead(torrent: RdTorrent) {
     if (['magnet_error', 'error', 'virus', 'dead'].includes(torrent.status)) {
-      throw new Error(`Real-Debrid could not download this release (${torrent.status.replace(/_/g, ' ')}). Try another source.`);
+      throw new DebridDownloadFailedError(`Real-Debrid could not download this release (${torrent.status.replace(/_/g, ' ')}). Try another source.`);
     }
   }
 

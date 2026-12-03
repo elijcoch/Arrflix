@@ -2,6 +2,7 @@ import type { StreamSource } from '@arrflix/shared';
 import type { AppBindings } from '../../types';
 import {
   buildMagnet,
+  DebridDownloadFailedError,
   DEBRID_REQUEST_TIMEOUT_MS,
   isPlaceholderSecret,
   type DebridAddResult,
@@ -141,7 +142,7 @@ export class PremiumizeProvider implements DebridProvider {
     const transfer = (await this.transfers()).find((entry) => entry.id === id);
     if (!transfer) return null;
     if (transfer.status === 'error') {
-      throw new Error(`Premiumize could not download this release${transfer.message ? ` (${transfer.message})` : ''}. Try another source.`);
+      throw new DebridDownloadFailedError(`Premiumize could not download this release${transfer.message ? ` (${transfer.message})` : ''}. Try another source.`);
     }
     const item = this.toItem(transfer, hint.hash?.toLowerCase());
     // A finished transfer is now in Premiumize's cache, so its files are listed like any cached item.

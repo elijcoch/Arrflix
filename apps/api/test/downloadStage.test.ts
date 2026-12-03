@@ -9,4 +9,10 @@ describe('download stage wording', () => {
     expect(describeDownloadStage({ state: 'downloading', progress: 0.4, speed: 5e7, seeds: 12, isTorrent: true })).toBe('Downloading');
     expect(describeDownloadStage({ state: 'uploading', progress: 1 })).toBe('Download finished. Preparing the stream…');
   });
+
+  it('reports terminal states even if the provider finished transferring the bytes', () => {
+    expect(describeDownloadStage({ state: 'failed (uploading)', progress: 1 })).toBe('Download failed');
+    expect(describeDownloadStage({ state: 'magnet_error', progress: 0 })).toBe('Download failed');
+    expect(describeDownloadStage({ state: 'reported missing', progress: 1 })).toBe('Download failed');
+  });
 });

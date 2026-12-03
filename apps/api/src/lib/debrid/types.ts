@@ -79,6 +79,9 @@ export interface DebridProvider {
 /** The selected file is not a playable full feature/episode (trailer, sample, wrong episode). */
 export class InvalidVideoSourceError extends Error {}
 
+/** The provider confirmed this download failed. */
+export class DebridDownloadFailedError extends Error {}
+
 export const DEBRID_REQUEST_TIMEOUT_MS = 8000;
 
 export function isPlaceholderSecret(value?: string | null): boolean {

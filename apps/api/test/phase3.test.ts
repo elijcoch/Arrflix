@@ -190,6 +190,8 @@ describe('Phase 3: TMDB Proxy, Ranker, TorBox Engine, Subtitles & Cron Cleanup',
     let hlsEnabled = true;
     let keyedDownload = false;
     let uncachedReady = false;
+    let statusError: { status: number; code: string } | null = null;
+    let downloadsCreated = 0;
 
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
@@ -255,6 +257,9 @@ describe('Phase 3: TMDB Proxy, Ranker, TorBox Engine, Subtitles & Cron Cleanup',
       }
       if (url.includes('/v1/api/torrents/mylist')) {
         if (url.includes('id=7002')) {
+          if (statusError) {
+            return Response.json({ success: false, error: statusError.code, data: null }, { status: statusError.status });
+          }
           return Response.json({
             success: true,
             data: {
@@ -288,6 +293,7 @@ describe('Phase 3: TMDB Proxy, Ranker, TorBox Engine, Subtitles & Cron Cleanup',
         });
       }
       if (url.includes('/v1/api/torrents/createtorrent')) {
+        downloadsCreated += 1;
         return Response.json({ success: true, data: { torrent_id: 7002 } });
       }
       if (url.includes('/v1/api/stream/createstream')) {
@@ -414,8 +420,17 @@ describe('Phase 3: TMDB Proxy, Ranker, TorBox Engine, Subtitles & Cron Cleanup',
       expect(uncachedBody.downloadId).toBe('7002');
       expect(uncachedBody.progress).toBeCloseTo(0.42);
 
+      const statusPath = '/api/stream/status/7002?mediaType=torrent';
+      for (const upstreamError of [{ status: 429, code: 'RATE_LIMIT_EXCEEDED' }, { status: 200, code: 'DOWNLOAD_SERVER_OFFLINE' }]) {
+        statusError = upstreamError;
+        const unavailable = await apiRequest(statusPath);
+        expect(unavailable.status).toBe(503);
+        await expect(unavailable.json()).resolves.toMatchObject({ code: 'DEBRID_UNAVAILABLE' });
+      }
+
+      statusError = null;
       uncachedReady = true;
-      const pollRes = await apiRequest('/api/stream/status/7002?mediaType=torrent');
+      const pollRes = await apiRequest(statusPath);
       expect(pollRes.status).toBe(200);
       const pollBody = await pollRes.json<{
         ready: boolean;
@@ -425,6 +440,7 @@ describe('Phase 3: TMDB Proxy, Ranker, TorBox Engine, Subtitles & Cron Cleanup',
       expect(pollBody.ready).toBe(true);
       expect(pollBody.playbackFormat).toBe('hls');
       expect(pollBody.playbackUrl).toMatch(/^\/api\/stream\/hls\/[0-9a-f-]+\/playlist\.m3u8$/);
+      expect(downloadsCreated).toBe(1);
     } finally {
       fetchSpy.mockRestore();
     }
