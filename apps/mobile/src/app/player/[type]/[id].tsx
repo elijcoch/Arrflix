@@ -1,4 +1,4 @@
-import type { EpisodeItem, MediaDetails, MediaType, WatchHistoryItem } from '@arrflix/shared';
+import { assessStreamQualityWarning, type EpisodeItem, type MediaDetails, type MediaType, type WatchHistoryItem } from '@arrflix/shared';
 import { useEvent, useEventListener } from 'expo';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as ScreenOrientation from 'expo-screen-orientation';
@@ -80,6 +80,7 @@ function Playback({ title, entry, episode, close }: {
     season: episode?.season, episode: episode?.episode,
   }), [episode?.episode, episode?.season, title.id, title.imdbId, title.isAnime, title.mediaType, title.releaseDate, title.title]);
   const stream = useStream(api, request, prepareManifest);
+  const [approvedCapture, setApprovedCapture] = useState<string | null>(null);
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [episodes, setEpisodes] = useState<{ current?: EpisodeItem; next?: EpisodeItem }>({});
   const position = useRef(canResume(entry) ? entry.progressSeconds : 0);
@@ -136,10 +137,26 @@ function Playback({ title, entry, episode, close }: {
 
   const heading = episodes.current ? `${title.title} · ${episodes.current.name}` : title.title;
   const choices = stream.selected ? [stream.selected, ...stream.alternatives.filter((item) => item.id !== stream.selected?.id)] : stream.alternatives;
+  // Theater captures (CAM/TS/screener) are only used when nothing better exists; ask before playing one.
+  const captureWarning = stream.ready && stream.selected && stream.selected.id !== approvedCapture
+    ? assessStreamQualityWarning(stream.selected)
+    : null;
+  const pendingCapture = captureWarning?.reason === 'theater_cam' ? captureWarning : null;
   return (
     <>
       <PlayerBar title={heading} close={close} openSources={choices.length ? () => setSourcesOpen(true) : undefined} />
-      {stream.ready ? (
+      {stream.ready && pendingCapture ? (
+        <Center>
+          <View style={styles.download}>
+            <Text style={text.heading} accessibilityRole="header">{pendingCapture.headline}</Text>
+            <Text style={text.body}>{pendingCapture.summary}</Text>
+            <Text style={text.body}>No better release is available yet.</Text>
+            <Button label="Play anyway" variant="light" onPress={() => setApprovedCapture(stream.selected?.id ?? null)} />
+            {choices.length > 1 ? <Button label="Choose another source" onPress={() => setSourcesOpen(true)} /> : null}
+            <Button label="Go back" onPress={close} />
+          </View>
+        </Center>
+      ) : stream.ready ? (
         <NativePlayback
           source={{
             uri: stream.ready.uri,

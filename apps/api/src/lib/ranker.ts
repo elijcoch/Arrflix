@@ -371,24 +371,23 @@ export function rankStreamSources(
     deduped.push(item);
   }
 
-  const cached = deduped.filter((item) => item.cached);
-  const healthyFallback = deduped.filter(
-    (item) => !item.cached && (item.sourceType === 'usenet' || item.seeders > 0),
-  );
-  const deadFallback = deduped.filter(
-    (item) => !item.cached && item.sourceType === 'torrent' && item.seeders <= 0,
-  );
-
-  if (cached.length >= limit) {
-    return cached.slice(0, limit);
+  // Theater captures (CAM/TS/screener) are a last resort: any proper release, even one that still has to
+  // download, comes first. The player warns before a capture starts playing.
+  const isCapture = (item: StreamSource) => hasTheaterCaptureTags(item.title, item.fileName);
+  const isDead = (item: StreamSource) => !item.cached && item.sourceType === 'torrent' && item.seeders <= 0;
+  const proper = deduped.filter((item) => !isCapture(item));
+  const captures = deduped.filter(isCapture);
+  const playable = [
+    ...proper.filter((item) => item.cached),
+    ...proper.filter((item) => !item.cached && !isDead(item)),
+    ...captures.filter((item) => item.cached),
+    ...captures.filter((item) => !item.cached && !isDead(item)),
+  ];
+  if (playable.length > 0) {
+    return playable.slice(0, limit);
   }
 
-  const combined = [...cached, ...healthyFallback];
-  if (combined.length > 0) {
-    return combined.slice(0, limit);
-  }
-
-  return deadFallback.slice(0, Math.min(limit, 5));
+  return [...proper.filter(isDead), ...captures.filter(isDead)].slice(0, Math.min(limit, 5));
 }
 
 const VIDEO_EXT_PATTERN = /\.(mp4|mkv|webm|m4v|mov|avi|ts)$/i;

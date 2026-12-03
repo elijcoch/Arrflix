@@ -110,4 +110,15 @@ describe('preference-aware ranking', () => {
     expect(parseReleaseLanguages('Bluey.S01E01.1080p.TAGALOG.HDTV.x264.mp4').audio).toEqual(['tl']);
     expect(parseReleaseLanguages('Cat.Person.2023.1080p.WEB.H264-May').audio).toEqual([]);
   });
+
+  it('keeps theater captures as a last resort behind any proper release', () => {
+    const movie = { mediaType: 'movie' as const, runtimeMinutes: 120 };
+    const ranked = rankStreamSources([
+      candidate('Big.Movie.2026.1080p.HDCAM.x264-GRP.mkv', 2, { cached: true }),
+      candidate('Big.Movie.2026.1080p.WEB-DL.x264-GRP.mkv', 6, { cached: false, seeders: 3 }),
+    ], movie);
+    expect(ranked.map((s) => s.title)).toEqual(['Big.Movie.2026.1080p.WEB-DL.x264-GRP.mkv', 'Big.Movie.2026.1080p.HDCAM.x264-GRP.mkv']);
+    // With nothing else available, the capture is still offered (the player warns before playing it).
+    expect(rankStreamSources([candidate('Big.Movie.2026.TELESYNC.720p.mkv', 1.5, { cached: true })], movie)).toHaveLength(1);
+  });
 });
