@@ -483,6 +483,31 @@ async function fetchRow(
   return { id, title, items };
 }
 
+/** Fetch several catalog rows in parallel; a row that fails to load is left out instead of failing the page. */
+async function fetchRows(
+  env: AppBindings,
+  specs: Array<[id: string, title: string, tmdbPath: string, mediaType?: MediaType]>,
+  ctx?: ExecutionContext,
+): Promise<CatalogRow[]> {
+  const settled = await Promise.allSettled(
+    specs.map(([id, title, path, mediaType]) => fetchRow(env, id, title, path, mediaType, false, ctx)),
+  );
+  return settled.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []));
+}
+
+function yearsAgoIso(years: number): string {
+  return new Date(Date.now() - years * 365 * 86_400_000).toISOString().slice(0, 10);
+}
+
+function weekAheadIso(): string {
+  return new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
+}
+
+/** Start of the "new releases" window: three months back. */
+function recentFrom(): string {
+  return new Date(Date.now() - 90 * 86_400_000).toISOString().slice(0, 10);
+}
+
 interface CatalogRowSpec {
   id: string;
   title: string;
@@ -611,46 +636,24 @@ export async function getHomeCatalog(
     ], ctx);
   }
 
-  const rows = await Promise.all([
-    fetchRow(
-      env,
-      'trending',
-      'Trending Now',
-      '/trending/all/week',
-      undefined,
-      false,
-      ctx,
-    ),
-    fetchRow(env, 'popular-movies', 'Popular Movies', '/movie/popular', 'movie', false, ctx),
-    fetchRow(env, 'top-tv', 'Top Rated Series', '/tv/top_rated', 'tv', false, ctx),
-    fetchRow(
-      env,
-      'anime-hits',
-      'Trending Anime',
-      '/discover/tv?with_genres=16&with_original_language=ja&sort_by=popularity.desc',
-      'tv',
-      false,
-      ctx,
-    ),
-    fetchRow(
-      env,
-      'scifi-action',
-      'Action & Sci-Fi Blockbusters',
-      '/discover/movie?with_genres=28,878&sort_by=popularity.desc',
-      'movie',
-      false,
-      ctx,
-    ),
-    fetchRow(
-      env,
-      'binge-dramas',
-      'Critically Acclaimed Dramas',
-      '/discover/tv?with_genres=18&sort_by=vote_average.desc&vote_count.gte=400',
-      'tv',
-      false,
-      ctx,
-    ),
-  ]);
+  const rows = await fetchRows(env, [
+    ['trending', 'Trending Now', `/trending/all/week`, undefined],
+    ['new-movies', 'New on Digital', `/discover/movie?sort_by=popularity.desc&primary_release_date.gte=${recentFrom()}&primary_release_date.lte=${todayIso()}&with_release_type=4&vote_count.gte=20`, 'movie'],
+    ['popular-movies', 'Popular Movies', `/movie/popular`, 'movie'],
+    ['popular-tv', 'Popular Series', `/tv/popular`, 'tv'],
+    ['anime-hits', 'Anime Airing Now', `/discover/tv?with_genres=16&with_original_language=ja&without_genres=10762&sort_by=popularity.desc&air_date.gte=${recentFrom()}&vote_count.gte=10&first_air_date.gte=${yearsAgoIso(8)}`, 'tv'],
+    ['scifi-action', 'Action & Sci-Fi Blockbusters', `/discover/movie?with_genres=28,878&sort_by=popularity.desc&vote_count.gte=300`, 'movie'],
+    ['top-tv', 'Top Rated Series', `/tv/top_rated`, 'tv'],
+    ['comedy-movies', 'Laugh-Out-Loud Comedies', `/discover/movie?with_genres=35&sort_by=popularity.desc&vote_count.gte=300`, 'movie'],
+    ['crime-tv', 'Crime & Mystery Series', `/discover/tv?with_genres=80|9648&sort_by=popularity.desc&vote_count.gte=200`, 'tv'],
+    ['thrillers', 'Edge-of-Your-Seat Thrillers', `/discover/movie?with_genres=53&sort_by=popularity.desc&vote_count.gte=300`, 'movie'],
+    ['family', 'Family Movie Night', `/discover/movie?with_genres=10751&sort_by=popularity.desc&vote_count.gte=200`, 'movie'],
+    ['horror', 'Horror', `/discover/movie?with_genres=27&sort_by=popularity.desc&vote_count.gte=200`, 'movie'],
+    ['binge-dramas', 'Critically Acclaimed Dramas', `/discover/tv?with_genres=18&sort_by=vote_average.desc&vote_count.gte=400`, 'tv'],
+    ['hidden-gems', 'Hidden Gems', `/discover/movie?sort_by=vote_average.desc&vote_count.gte=300&vote_count.lte=1500&vote_average.gte=7.3&without_genres=16|99|10402`, 'movie'],
+    ['documentaries', 'Documentaries', `/discover/movie?with_genres=99&sort_by=popularity.desc&vote_count.gte=100`, 'movie'],
+    ['classics', 'Timeless Classics', `/discover/movie?sort_by=vote_average.desc&vote_count.gte=1500&primary_release_date.lte=1989-12-31`, 'movie'],
+  ], ctx);
 
   return withComingSoon(rows, await Promise.all([fetchUpcomingItems(env, '/movie/upcoming?region=US', 'movie', ctx), fetchUpcomingItems(env, `/discover/tv?sort_by=popularity.desc&first_air_date.gte=${tomorrowIso()}`, 'tv', ctx)]));
 }
@@ -692,53 +695,20 @@ export async function getAnimeCatalog(
     ], ctx);
   }
 
-  const rows = await Promise.all([
-    fetchRow(
-      env,
-      'anime-trending',
-      'Trending Anime Series',
-      '/discover/tv?with_genres=16&with_original_language=ja&sort_by=popularity.desc',
-      'tv',
-      false,
-      ctx,
-    ),
-    fetchRow(
-      env,
-      'anime-top-rated',
-      'Top Rated Anime',
-      '/discover/tv?with_genres=16&with_original_language=ja&sort_by=vote_average.desc&vote_count.gte=250',
-      'tv',
-      false,
-      ctx,
-    ),
-    fetchRow(
-      env,
-      'anime-movies',
-      'Anime Feature Films',
-      '/discover/movie?with_genres=16&with_original_language=ja&sort_by=popularity.desc',
-      'movie',
-      false,
-      ctx,
-    ),
-    fetchRow(
-      env,
-      'anime-action',
-      'Action & Fantasy Anime',
-      '/discover/tv?with_genres=16,10759&with_original_language=ja&sort_by=popularity.desc',
-      'tv',
-      false,
-      ctx,
-    ),
-    fetchRow(
-      env,
-      'anime-new',
-      'Recent Anime Releases',
-      '/discover/tv?with_genres=16&with_original_language=ja&sort_by=first_air_date.desc&vote_count.gte=30',
-      'tv',
-      false,
-      ctx,
-    ),
-  ]);
+  const rows = await fetchRows(env, [
+    ['anime-trending', 'Popular Anime Series', `/discover/tv?with_genres=16&with_original_language=ja&without_genres=10762&sort_by=popularity.desc&vote_count.gte=200&vote_average.gte=7.8`, 'tv'],
+    ['anime-airing', 'Airing This Season', `/discover/tv?with_genres=16&with_original_language=ja&without_genres=10762&sort_by=popularity.desc&air_date.gte=${todayIso()}&air_date.lte=${weekAheadIso()}&vote_count.gte=10&first_air_date.gte=${yearsAgoIso(8)}`, 'tv'],
+    ['anime-top-rated', 'Top Rated Anime', `/discover/tv?with_genres=16&with_original_language=ja&sort_by=vote_average.desc&vote_count.gte=300`, 'tv'],
+    ['anime-movies', 'Anime Feature Films', `/discover/movie?with_genres=16&with_original_language=ja&sort_by=popularity.desc&vote_count.gte=100`, 'movie'],
+    ['anime-action', 'Action & Fantasy Anime', `/discover/tv?with_genres=16,10759&with_original_language=ja&without_genres=10762&sort_by=popularity.desc&vote_count.gte=100&vote_average.gte=7.5`, 'tv'],
+    ['anime-scifi', 'Sci-Fi & Mecha', `/discover/tv?with_genres=16,10765&with_original_language=ja&without_genres=10762&sort_by=popularity.desc&vote_count.gte=50`, 'tv'],
+    ['anime-comedy', 'Comedy & Slice of Life', `/discover/tv?with_genres=16,35&with_original_language=ja&without_genres=10762&sort_by=popularity.desc&vote_count.gte=50`, 'tv'],
+    ['anime-mystery', 'Mystery & Psychological', `/discover/tv?with_genres=16,9648&with_original_language=ja&without_genres=10762&sort_by=popularity.desc&vote_count.gte=30`, 'tv'],
+    ['anime-drama', 'Drama & Romance', `/discover/tv?with_genres=16,18&with_original_language=ja&without_genres=10762&sort_by=popularity.desc&vote_count.gte=50`, 'tv'],
+    ['anime-family', 'All-Ages Anime', `/discover/tv?with_genres=16,10762&with_original_language=ja&sort_by=popularity.desc`, 'tv'],
+    ['anime-classics', 'Classic Anime', `/discover/tv?with_genres=16&with_original_language=ja&sort_by=vote_average.desc&vote_count.gte=150&first_air_date.lte=2009-12-31`, 'tv'],
+    ['anime-masterpieces', 'Anime Movie Masterpieces', `/discover/movie?with_genres=16&with_original_language=ja&sort_by=vote_average.desc&vote_count.gte=500`, 'movie'],
+  ], ctx);
 
   return withComingSoon(rows, await Promise.all([fetchUpcomingItems(env, `/discover/tv?with_genres=16&with_original_language=ja&sort_by=popularity.desc&first_air_date.gte=${tomorrowIso()}`, 'tv', ctx)]));
 }
@@ -783,37 +753,26 @@ export async function getMoviesCatalog(
     ], ctx);
   }
 
-  const rows = await Promise.all([
-    fetchRow(env, 'movies-trending', 'Trending Movies', '/trending/movie/week', 'movie', false, ctx),
-    fetchRow(env, 'movies-top', 'Top Rated Movies', '/movie/top_rated', 'movie', false, ctx),
-    fetchRow(
-      env,
-      'movies-action',
-      'High-Octane Action',
-      '/discover/movie?with_genres=28&sort_by=popularity.desc',
-      'movie',
-      false,
-      ctx,
-    ),
-    fetchRow(
-      env,
-      'movies-scifi',
-      'Sci-Fi & Cyberpunk',
-      '/discover/movie?with_genres=878&sort_by=popularity.desc',
-      'movie',
-      false,
-      ctx,
-    ),
-    fetchRow(
-      env,
-      'movies-comedy',
-      'Comedy Favorites',
-      '/discover/movie?with_genres=35&sort_by=popularity.desc',
-      'movie',
-      false,
-      ctx,
-    ),
-  ]);
+  const rows = await fetchRows(env, [
+    ['movies-trending', 'Trending Movies', `/trending/movie/week`, 'movie'],
+    ['movies-new', 'New on Digital', `/discover/movie?sort_by=popularity.desc&primary_release_date.gte=${recentFrom()}&primary_release_date.lte=${todayIso()}&with_release_type=4&vote_count.gte=20`, 'movie'],
+    ['movies-theaters', 'In Theaters Now', `/movie/now_playing?region=US`, 'movie'],
+    ['movies-top', 'Top Rated Movies', `/movie/top_rated`, 'movie'],
+    ['movies-action', 'High-Octane Action', `/discover/movie?with_genres=28&sort_by=popularity.desc&vote_count.gte=300`, 'movie'],
+    ['movies-scifi', 'Sci-Fi & Cyberpunk', `/discover/movie?with_genres=878&sort_by=popularity.desc&vote_count.gte=300`, 'movie'],
+    ['movies-comedy', 'Comedy Favorites', `/discover/movie?with_genres=35&sort_by=popularity.desc&vote_count.gte=300`, 'movie'],
+    ['movies-thriller', 'Thrillers', `/discover/movie?with_genres=53&sort_by=popularity.desc&vote_count.gte=300`, 'movie'],
+    ['movies-horror', 'Horror', `/discover/movie?with_genres=27&sort_by=popularity.desc&vote_count.gte=200`, 'movie'],
+    ['movies-romance', 'Romance', `/discover/movie?with_genres=10749&sort_by=popularity.desc&vote_count.gte=200`, 'movie'],
+    ['movies-animated', 'Animated Adventures', `/discover/movie?with_genres=16&sort_by=popularity.desc&vote_count.gte=200`, 'movie'],
+    ['movies-family', 'Family Favorites', `/discover/movie?with_genres=10751&sort_by=popularity.desc&vote_count.gte=200`, 'movie'],
+    ['movies-crime', 'Crime Stories', `/discover/movie?with_genres=80&sort_by=popularity.desc&vote_count.gte=300`, 'movie'],
+    ['movies-fantasy', 'Fantasy Worlds', `/discover/movie?with_genres=14&sort_by=popularity.desc&vote_count.gte=300`, 'movie'],
+    ['movies-war-history', 'War & History', `/discover/movie?with_genres=10752|36&sort_by=popularity.desc&vote_count.gte=200`, 'movie'],
+    ['movies-docs', 'Documentaries', `/discover/movie?with_genres=99&sort_by=popularity.desc&vote_count.gte=100`, 'movie'],
+    ['movies-gems', 'Hidden Gems', `/discover/movie?sort_by=vote_average.desc&vote_count.gte=300&vote_count.lte=1500&vote_average.gte=7.3&without_genres=16|99|10402`, 'movie'],
+    ['movies-classics', 'Timeless Classics', `/discover/movie?sort_by=vote_average.desc&vote_count.gte=1500&primary_release_date.lte=1989-12-31`, 'movie'],
+  ], ctx);
 
   return withComingSoon(rows, await Promise.all([fetchUpcomingItems(env, '/movie/upcoming?region=US', 'movie', ctx)]));
 }
@@ -863,37 +822,23 @@ export async function getTvCatalog(
     ], ctx);
   }
 
-  const rows = await Promise.all([
-    fetchRow(env, 'tv-trending', 'Trending TV Shows', '/trending/tv/week', 'tv', false, ctx),
-    fetchRow(env, 'tv-top', 'Top Rated Series', '/tv/top_rated', 'tv', false, ctx),
-    fetchRow(
-      env,
-      'tv-scifi',
-      'Sci-Fi & Fantasy Worlds',
-      '/discover/tv?with_genres=10765&sort_by=popularity.desc',
-      'tv',
-      false,
-      ctx,
-    ),
-    fetchRow(
-      env,
-      'tv-crime',
-      'Crime & Mystery',
-      '/discover/tv?with_genres=80,9648&sort_by=popularity.desc',
-      'tv',
-      false,
-      ctx,
-    ),
-    fetchRow(
-      env,
-      'tv-comedy',
-      'Comedy Series',
-      '/discover/tv?with_genres=35&sort_by=popularity.desc',
-      'tv',
-      false,
-      ctx,
-    ),
-  ]);
+  const rows = await fetchRows(env, [
+    ['tv-trending', 'Trending TV Shows', `/trending/tv/week`, 'tv'],
+    ['tv-airing', 'New Episodes This Week', `/tv/on_the_air`, 'tv'],
+    ['tv-popular', 'Popular Series', `/tv/popular`, 'tv'],
+    ['tv-top', 'Top Rated Series', `/tv/top_rated`, 'tv'],
+    ['tv-scifi', 'Sci-Fi & Fantasy Worlds', `/discover/tv?with_genres=10765&sort_by=popularity.desc&vote_count.gte=200`, 'tv'],
+    ['tv-crime', 'Crime & Mystery', `/discover/tv?with_genres=80|9648&sort_by=popularity.desc&vote_count.gte=200`, 'tv'],
+    ['tv-comedy', 'Comedy Series', `/discover/tv?with_genres=35&sort_by=popularity.desc&vote_count.gte=200`, 'tv'],
+    ['tv-drama', 'Gripping Dramas', `/discover/tv?with_genres=18&sort_by=popularity.desc&vote_count.gte=300`, 'tv'],
+    ['tv-action', 'Action & Adventure', `/discover/tv?with_genres=10759&sort_by=popularity.desc&vote_count.gte=200`, 'tv'],
+    ['tv-animation', 'Adult Animation', `/discover/tv?with_genres=16&with_original_language=en&without_genres=10762|10751&sort_by=popularity.desc&vote_count.gte=200`, 'tv'],
+    ['tv-reality', 'Reality TV', `/discover/tv?with_genres=10764&sort_by=popularity.desc&vote_count.gte=30`, 'tv'],
+    ['tv-docuseries', 'Docuseries', `/discover/tv?with_genres=99&sort_by=popularity.desc&vote_count.gte=50`, 'tv'],
+    ['tv-kids', 'Kids & Family', `/discover/tv?with_genres=10762|10751&sort_by=popularity.desc&vote_count.gte=50`, 'tv'],
+    ['tv-war-politics', 'War & Politics', `/discover/tv?with_genres=10768&sort_by=popularity.desc&vote_count.gte=50`, 'tv'],
+    ['tv-acclaimed', 'Critically Acclaimed', `/discover/tv?sort_by=vote_average.desc&vote_count.gte=1000`, 'tv'],
+  ], ctx);
 
   return withComingSoon(rows, await Promise.all([fetchUpcomingItems(env, `/discover/tv?sort_by=popularity.desc&first_air_date.gte=${tomorrowIso()}`, 'tv', ctx)]));
 }
