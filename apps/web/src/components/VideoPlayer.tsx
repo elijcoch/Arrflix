@@ -235,10 +235,12 @@ export function VideoPlayer({
   const wantsSubtitles = preferences.subtitleMode === 'always' || (
     preferences.subtitleMode === 'foreign' && Boolean(currentAudioLanguage) && !preferences.audioLanguages.includes(currentAudioLanguage!)
   );
-  // Only turn subtitles on automatically in a language that has a track known to line up.
+  // Prefer a language with a track known to line up. When the audio isn't one the viewer understands,
+  // an unverified subtitle (adjustable with the sync control) beats no subtitles at all.
   const preferredSubtitleLanguage = preferences.subtitleLanguages.find((language) =>
     subtitleOptions.some((option) => option.language === language &&
-      option.candidates.some((candidate) => candidate.kind === 'hls' || candidate.synced)));
+      option.candidates.some((candidate) => candidate.kind === 'hls' || candidate.synced)))
+    ?? preferences.subtitleLanguages.find((language) => subtitleOptions.some((option) => option.language === language));
   const defaultSubtitleLanguage = preferences.subtitleMode === 'off'
     ? undefined
     : wantsSubtitles && preferredSubtitleLanguage

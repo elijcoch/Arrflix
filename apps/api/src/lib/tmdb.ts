@@ -264,6 +264,59 @@ function extractContentRating(raw: TmdbRawDetails, mediaType: MediaType): string
   return null;
 }
 
+function todayIso(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function tomorrowIso(): string {
+  return new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+}
+
+/** Not out yet: a movie before its release date, or a series before its first episode airs. */
+export function isUpcomingItem(item: Pick<MediaItem, 'releaseDate'>, today = todayIso()): boolean {
+  return Boolean(item.releaseDate && /^\d{4}-\d{2}-\d{2}/.test(item.releaseDate) && item.releaseDate.slice(0, 10) > today);
+}
+
+async function fetchUpcomingItems(env: AppBindings, tmdbPath: string, mediaType: MediaType, ctx?: ExecutionContext): Promise<MediaItem[]> {
+  try {
+    const row = await fetchRow(env, 'upcoming', 'Coming Soon', tmdbPath, mediaType, false, ctx);
+    return row.items.filter((item) => item.posterPath || item.backdropPath);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Titles that aren't out yet can't be played, so they're taken out of the regular rows (and the
+ * featured spot) and shown together in a "Coming Soon" row, most anticipated first.
+ */
+export function withComingSoon(rows: CatalogRow[], extraUpcoming: MediaItem[][], today = todayIso()): CatalogResponse {
+  const upcoming = new Map<string, MediaItem>();
+  const released = rows.map((row) => ({
+    ...row,
+    items: row.items.filter((item) => {
+      if (!isUpcomingItem(item, today)) return true;
+      upcoming.set(`${item.mediaType}:${item.id}`, item);
+      return false;
+    }),
+  })).filter((row) => row.items.length > 0);
+  for (const item of extraUpcoming.flat()) {
+    if (isUpcomingItem(item, today)) upcoming.set(`${item.mediaType}:${item.id}`, item);
+  }
+  // Most anticipated first; TMDB's upcoming lists are full of tiny releases with no audience yet.
+  const soon = [...upcoming.values()]
+    .filter((item) => item.posterPath && (item.popularity ?? 0) >= 3)
+    .sort((a, b) => (b.popularity ?? 0) - (a.popularity ?? 0))
+    .slice(0, 20);
+  const outRows = soon.length > 0
+    ? [...released.slice(0, 1), { id: 'coming-soon', title: 'Coming Soon', items: soon }, ...released.slice(1)]
+    : released;
+  return {
+    hero: pickBestHero(released[0]?.items ?? []) ?? pickBestHero(released.flatMap((row) => row.items)),
+    rows: outRows,
+  };
+}
+
 function pickBestHero(items: MediaItem[]): MediaItem | null {
   return items.find((item) => Boolean(item.backdropPath && item.overview)) ?? items[0] ?? null;
 }
@@ -444,7 +497,7 @@ async function buildKidsSafeCatalog(
   specs: CatalogRowSpec[],
   ctx?: ExecutionContext,
 ): Promise<CatalogResponse> {
-  const cacheKey = `tmdb:catalog:kids:v1:${tab}`;
+  const cacheKey = `tmdb:catalog:kids:v2:${tab}`;
   const cached = await getEdgeCache<CatalogResponse>(cacheKey);
   if (cached) {
     return cached;
@@ -499,11 +552,8 @@ async function buildKidsSafeCatalog(
     }
   }
 
-  const rows = rawRows.filter((r) => r.items.length > 0);
-  const response: CatalogResponse = {
-    hero: pickBestHero(rows[0]?.items ?? []) ?? pickBestHero(rows.flatMap((r) => r.items)),
-    rows,
-  };
+  const response = withComingSoon(rawRows, []);
+  const rows = response.rows;
 
   if (rows.length > 0) {
     await setEdgeCache(cacheKey, response, TMDB_LIST_TTL_SECONDS, ctx);
@@ -602,10 +652,7 @@ export async function getHomeCatalog(
     ),
   ]);
 
-  return {
-    hero: pickBestHero(rows[0]?.items ?? []),
-    rows: rows.filter((r) => r.items.length > 0),
-  };
+  return withComingSoon(rows, await Promise.all([fetchUpcomingItems(env, '/movie/upcoming?region=US', 'movie', ctx), fetchUpcomingItems(env, `/discover/tv?sort_by=popularity.desc&first_air_date.gte=${tomorrowIso()}`, 'tv', ctx)]));
 }
 
 export async function getAnimeCatalog(
@@ -693,10 +740,7 @@ export async function getAnimeCatalog(
     ),
   ]);
 
-  return {
-    hero: pickBestHero(rows[0]?.items ?? []),
-    rows: rows.filter((r) => r.items.length > 0),
-  };
+  return withComingSoon(rows, await Promise.all([fetchUpcomingItems(env, `/discover/tv?with_genres=16&with_original_language=ja&sort_by=popularity.desc&first_air_date.gte=${tomorrowIso()}`, 'tv', ctx)]));
 }
 
 export async function getMoviesCatalog(
@@ -771,10 +815,7 @@ export async function getMoviesCatalog(
     ),
   ]);
 
-  return {
-    hero: pickBestHero(rows[0]?.items ?? []),
-    rows: rows.filter((r) => r.items.length > 0),
-  };
+  return withComingSoon(rows, await Promise.all([fetchUpcomingItems(env, '/movie/upcoming?region=US', 'movie', ctx)]));
 }
 
 export async function getTvCatalog(
@@ -854,10 +895,7 @@ export async function getTvCatalog(
     ),
   ]);
 
-  return {
-    hero: pickBestHero(rows[0]?.items ?? []),
-    rows: rows.filter((r) => r.items.length > 0),
-  };
+  return withComingSoon(rows, await Promise.all([fetchUpcomingItems(env, `/discover/tv?sort_by=popularity.desc&first_air_date.gte=${tomorrowIso()}`, 'tv', ctx)]));
 }
 
 export async function searchTmdb(

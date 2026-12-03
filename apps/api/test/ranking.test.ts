@@ -121,4 +121,15 @@ describe('preference-aware ranking', () => {
     // With nothing else available, the capture is still offered (the player warns before playing it).
     expect(rankStreamSources([candidate('Big.Movie.2026.TELESYNC.720p.mkv', 1.5, { cached: true })], movie)).toHaveLength(1);
   });
+
+  it('picks the dub for anime when the viewer prefers English audio, even at a lower bitrate', () => {
+    const anime = { mediaType: 'tv' as const, isAnime: true, originalLanguage: 'ja', runtimeMinutes: 24 };
+    const ranked = rankStreamSources([
+      candidate('[Erai-raws] One Piece - 044 [1080p].mkv', 0.7),
+      candidate('[AnimeRG] One Piece - 044 [1080p] [Dual-Audio] [Multi-Sub] [x265] [pseudo].mkv', 0.24),
+    ], anime);
+    expect(ranked[0]?.title).toContain('Dual-Audio');
+    const japaneseFirst = { ...anime, preferences: { ...DEFAULT_PLAYBACK_PREFERENCES, preferOriginalAudio: true } };
+    expect(rankStreamSources(ranked, japaneseFirst)[0]?.title).toContain('Erai-raws');
+  });
 });

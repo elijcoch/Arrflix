@@ -232,6 +232,12 @@ function bitrateScore(candidate: RawCandidateSource, quality: StreamQuality, lab
 function audioLanguageScore(langs: ReleaseLanguages, wanted: string[], options: RankOptions): number {
   const original = options.originalLanguage?.toLowerCase();
   if (options.isAnime) {
+    // A viewer who wants a dub first: the dub outweighs picture quality and fansub reputation.
+    if (wanted[0] && wanted[0] !== 'ja') {
+      if (langs.dual || langs.audio.includes(wanted[0])) return langs.audio[0] === wanted[0] || langs.dual ? 7_000 : 6_000;
+      if (langs.audio.length === 0) return langs.multi ? 2_600 : 1_500;
+      return langs.audio.some((lang) => wanted.includes(lang)) ? 2_200 : 300;
+    }
     if (langs.dual) return 4_500;
     if (langs.audio.length === 0) return langs.multi ? 2_600 : 1_500; // untagged fansubs are Japanese audio
     if (langs.audio[0] === wanted[0]) return 3_000;
