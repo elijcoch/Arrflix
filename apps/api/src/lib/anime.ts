@@ -526,7 +526,23 @@ export function pickKitsuTargetsForEpisode(
  * Resolve Romaji / English / alternative titles + ARM/Kitsu mappings via TMDB aliases,
  * AniList GraphQL, and `arm.haglund.dev`, cached in Workers Cache API (`caches.default`).
  */
-export async function resolveAnimeMetadata(
+// Several parts of one playback request ask for the same show at once; share one lookup so the
+// Worker doesn't spend its outgoing-request budget (50 on the free plan) on duplicates.
+const metadataInFlight = new Map<string, Promise<AnimeMetadata>>();
+
+export function resolveAnimeMetadata(
+  params: Parameters<typeof loadAnimeMetadata>[0],
+  ctx?: ExecutionContext,
+): Promise<AnimeMetadata> {
+  const key = `${params.mediaType}:${params.tmdbId}:${normalizeTitleKey(params.title)}`;
+  const pending = metadataInFlight.get(key);
+  if (pending) return pending;
+  const lookup = loadAnimeMetadata(params, ctx).finally(() => metadataInFlight.delete(key));
+  metadataInFlight.set(key, lookup);
+  return lookup;
+}
+
+async function loadAnimeMetadata(
   params: {
     tmdbId: number;
     mediaType: MediaType;

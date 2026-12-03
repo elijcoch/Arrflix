@@ -18,7 +18,6 @@ import {
   queryKnabenApi,
   queryNyaaAnime,
   querySubsPleaseAnime,
-  queryTokyoToshoRss,
   queryTorrentsCsvApi,
   resolveAnimeMetadata,
 } from './anime';
@@ -704,7 +703,7 @@ export async function discoverSourceCandidates(
 ): Promise<RawCandidateSource[]> {
   const provider = tryGetDebridProvider(env);
   const cacheKey = [
-    'scrape:v10',
+    'scrape:v11',
     provider?.id ?? 'none',
     query.mediaType,
     query.tmdbId,
@@ -829,28 +828,7 @@ export async function discoverSourceCandidates(
         episodeName: query.episodeName,
         title: query.title,
       }),
-      queryTokyoToshoRss({
-        mediaType: query.mediaType,
-        searchTitles,
-        season: query.season,
-        episode: query.episode,
-        relativeEpisode: query.relativeEpisode,
-        absoluteEpisode: query.absoluteEpisode,
-        episodeName: query.episodeName,
-        title: query.title,
-      }),
       queryKnabenApi({
-        mediaType: query.mediaType,
-        searchTitles,
-        season: query.season,
-        episode: query.episode,
-        relativeEpisode: query.relativeEpisode,
-        absoluteEpisode: query.absoluteEpisode,
-        episodeName: query.episodeName,
-        title: query.title,
-        isAnime: true,
-      }),
-      queryTorrentsCsvApi({
         mediaType: query.mediaType,
         searchTitles,
         season: query.season,
@@ -926,6 +904,15 @@ export async function discoverSourceCandidates(
     const hit = (c.sourceType === 'torrent' ? torrentCache : usenetCache).has(c.infoHash.toLowerCase());
     return hit ? { ...c, cached: true } : c;
   });
+
+  const perProvider: Record<string, number> = {};
+  for (const candidate of enriched) perProvider[candidate.provider] = (perProvider[candidate.provider] ?? 0) + 1;
+  // One line per search in Workers logs, to see which sources answered (e.g. when a source list is thin).
+  console.log(JSON.stringify({
+    message: 'source search', tmdbId: query.tmdbId, season: query.season ?? null, episode: query.episode ?? null,
+    releases: enriched.length, perProvider, addonFailures,
+    scraperErrors: settled.filter((entry) => entry.status === 'rejected').map((entry) => String((entry as PromiseRejectedResult).reason).slice(0, 120)),
+  }));
 
   if (enriched.length > 0) {
     // When the main addons failed or little was found, retry soon instead of serving it for 20 minutes.
