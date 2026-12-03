@@ -65,7 +65,13 @@ const LANGUAGE_TOKENS: Record<string, string> = {
   telugu: 'te', por: 'pt', portuguese: 'pt', pol: 'pl', polish: 'pl', chi: 'zh', chs: 'zh', cht: 'zh',
   mandarin: 'zh', cantonese: 'zh', tur: 'tr', turkish: 'tr', ara: 'ar', arabic: 'ar', dutch: 'nl', nld: 'nl',
   swe: 'sv', swedish: 'sv', nor: 'no', dan: 'da', fin: 'fi', cze: 'cs', hun: 'hu', gre: 'el', rum: 'ro',
-  tha: 'th', vie: 'vi', heb: 'he',
+  tha: 'th', vie: 'vi', heb: 'he', tagalog: 'tl', filipino: 'tl', tgl: 'tl', indonesian: 'id',
+  malay: 'ms', bengali: 'bn', malayalam: 'ml', kannada: 'kn',
+  marathi: 'mr', punjabi: 'pa', urdu: 'ur', persian: 'fa', farsi: 'fa', thai: 'th', vietnamese: 'vi',
+  hebrew: 'he', greek: 'el', czech: 'cs', hungarian: 'hu', romanian: 'ro', norwegian: 'no', danish: 'da',
+  finnish: 'fi', brazilian: 'pt', ptbr: 'pt', dublado: 'pt', catalan: 'ca', bulgarian: 'bg',
+  serbian: 'sr', croatian: 'hr', slovak: 'sk', slovenian: 'sl', lithuanian: 'lt', latvian: 'lv', estonian: 'et',
+  icelandic: 'is',
 };
 const SUB_MARKERS = new Set(['sub', 'subs', 'subbed', 'subtitle', 'subtitles', 'subtitled', 'multisub', 'multisubs', 'msubs', 'esub', 'esubs', 'vostfr', 'softsub', 'hardsub']);
 
@@ -185,12 +191,18 @@ function qualityScore(quality: StreamQuality, prefs: PlaybackPreferences): numbe
   return [2_600, 1_200, 400][rank - preferred - 1] ?? 400;
 }
 
-/** Ideal average bitrate bands (Mbps) for good-looking encodes that still stream smoothly. */
+/** Acceptable average bitrate bands (Mbps) for each resolution, and the sweet spot inside each. */
 const BITRATE_BANDS: Record<Exclude<StreamQuality, 'unknown'>, [number, number]> = {
   '2160p': [10, 35],
   '1080p': [3, 15],
   '720p': [1.5, 7],
   '480p': [0.6, 3],
+};
+const BITRATE_SWEET_SPOT: Record<Exclude<StreamQuality, 'unknown'>, [number, number]> = {
+  '2160p': [16, 30],
+  '1080p': [6, 12],
+  '720p': [3, 5],
+  '480p': [1.2, 2],
 };
 
 function bitrateScore(candidate: RawCandidateSource, quality: StreamQuality, label: string, options: RankOptions, prefs: PlaybackPreferences): number {
@@ -207,8 +219,12 @@ function bitrateScore(candidate: RawCandidateSource, quality: StreamQuality, lab
   }
   if (quality !== 'unknown') {
     const [low, high] = BITRATE_BANDS[quality];
-    if (mbps >= low && mbps <= high) score += 1_200;
-    else if (mbps < low / 2) score -= 1_000; // suspiciously small for its label
+    const [idealLow, idealHigh] = BITRATE_SWEET_SPOT[quality];
+    if (mbps >= idealLow && mbps <= idealHigh) score += 2_000;
+    else if (mbps >= low && mbps < idealLow) score += 1_000 + Math.round(1_000 * (mbps - low) / (idealLow - low));
+    else if (mbps > idealHigh && mbps <= high) score += 1_400;
+    else if (mbps < low / 2) score -= 1_500; // suspiciously small for its label
+    else if (mbps < low) score -= 400; // heavily compressed (e.g. 2 GB for a 2-hour 1080p film)
   }
   return score;
 }
@@ -279,7 +295,8 @@ export function scoreStreamCandidate(
 
   const videoWeights: Record<StreamVideoCodec, number> = { h264: 2_500, hevc: 900, av1: 600, unknown: 750 };
   score += videoWeights[videoCodec];
-  const audioCodecWeights: Record<StreamAudioCodec, number> = { aac: 1_200, ac3: 450, eac3: 400, flac: 300, dts: 200, unknown: 500 };
+  // Playback is remuxed or transcoded to HLS, so container and audio codec matter far less than picture quality.
+  const audioCodecWeights: Record<StreamAudioCodec, number> = { aac: 700, ac3: 450, eac3: 450, flac: 300, dts: 250, unknown: 450 };
   score += audioCodecWeights[audioCodec];
 
   score += audioLanguageScore(languages, wanted, options);
@@ -294,7 +311,7 @@ export function scoreStreamCandidate(
     if (ANIME_RELEASE_GROUP_PATTERN.test(combinedLabel)) score += 1_800;
   }
 
-  if (/\.mp4\b/i.test(combinedLabel)) score += 450;
+  if (/\.mp4\b/i.test(combinedLabel)) score += 150;
 
   if (candidate.sourceType === 'usenet') {
     score += candidate.cached ? 2_200 : 1_100;

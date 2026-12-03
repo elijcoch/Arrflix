@@ -76,6 +76,8 @@ export interface ScrapeQuery {
   seasonEpisodes?: Array<{ episodeNumber: number; airDate?: string | null }>;
   /** Season numbers TMDB currently lists for the show. */
   tmdbSeasons?: number[];
+  /** Length of the requested episode, for judging episode bitrates. */
+  episodeRuntimeMinutes?: number | null;
 }
 
 /** Season/episode labels a release may carry and still be the requested episode. */
@@ -566,7 +568,7 @@ export async function discoverRankedSources(
     isAnime: query.isAnime,
     limit: 20,
     preferences,
-    runtimeMinutes: query.runtimeMinutes,
+    runtimeMinutes: query.runtimeMinutes ?? query.episodeRuntimeMinutes,
     originalLanguage: query.originalLanguage,
     mediaType: query.mediaType,
   });

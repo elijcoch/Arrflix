@@ -186,6 +186,7 @@ streamRoutes.post('/stream/resolve', async (c) => {
       isUnreleased,
       originalLanguage: details?.originalLanguage ?? null,
       episodeAirDate: matchedEpisode?.airDate ?? null,
+      episodeRuntimeMinutes: matchedEpisode?.runtime ?? details?.runtime ?? null,
       seasonEpisodes: seasonDetails?.episodes?.map((ep) => ({ episodeNumber: ep.episodeNumber, airDate: ep.airDate })),
       tmdbSeasons: details?.seasons?.map((season) => season.seasonNumber),
   };

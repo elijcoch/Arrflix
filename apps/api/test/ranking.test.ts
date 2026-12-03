@@ -96,4 +96,18 @@ describe('preference-aware ranking', () => {
     expect(selectBestVideoFile(pack, 1, 44, { absoluteEpisode: 44, relativeEpisode: 44, isAnime: true })?.id).toBe('44');
     expect(selectBestVideoFile(pack, 2, 44)).toBeNull();
   });
+
+  it('prefers a full-quality release over a heavily compressed one at the same resolution', () => {
+    const movie = { mediaType: 'movie' as const, runtimeMinutes: 130 };
+    const ranked = rankStreamSources([
+      candidate('Superman.2025.1080p.BluRay.x264.AAC-LAMA.mp4', 2.0),
+      candidate('Superman.2025.1080p.WEB.h264-ETHEL.mkv', 9.6),
+    ], movie);
+    expect(ranked[0]?.title).toContain('ETHEL');
+  });
+
+  it('treats dubs in less common languages as foreign audio', () => {
+    expect(parseReleaseLanguages('Bluey.S01E01.1080p.TAGALOG.HDTV.x264.mp4').audio).toEqual(['tl']);
+    expect(parseReleaseLanguages('Cat.Person.2023.1080p.WEB.H264-May').audio).toEqual([]);
+  });
 });
