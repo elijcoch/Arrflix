@@ -192,6 +192,7 @@ streamRoutes.post('/stream/resolve', async (c) => {
       runtimeMinutes,
       isUnreleased,
       originalLanguage: details?.originalLanguage ?? null,
+      searchEarly: body.searchEarly === true,
       episodeAirDate: matchedEpisode?.airDate ?? null,
       episodeRuntimeMinutes: matchedEpisode?.runtime ?? details?.runtime ?? null,
       seasonEpisodes: seasonDetails?.episodes?.map((ep) => ({ episodeNumber: ep.episodeNumber, airDate: ep.airDate })),
@@ -206,7 +207,9 @@ streamRoutes.post('/stream/resolve', async (c) => {
     return c.json(
       {
         error: isUnreleased
-          ? `${title ?? 'This title'} comes out ${formatReleaseDate(details?.releaseDate)}. Copies usually appear once it reaches theaters or streaming.`
+          ? body.searchEarly
+            ? `No early copy of ${title ?? 'this title'} has turned up yet. It comes out ${formatReleaseDate(details?.releaseDate)}; try again later.`
+            : `${title ?? 'This title'} comes out ${formatReleaseDate(details?.releaseDate)}. Copies usually appear once it reaches theaters or streaming.`
           : `No sources playable with ${provider.label} were found for this title.`,
         code: 'NO_SOURCES_FOUND',
       },

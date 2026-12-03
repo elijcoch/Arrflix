@@ -124,6 +124,11 @@ export interface StreamResolveRequest {
   imdbId?: string | null;
   title?: string;
   year?: number | null;
+  /**
+   * The viewer asked to look for an early copy of a title that isn't out yet (a premiere or screening
+   * capture, or a leak). Releases claiming a retail source are then allowed too.
+   */
+  searchEarly?: boolean;
 }
 
 export interface StreamResolveReadyResponse {

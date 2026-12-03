@@ -217,4 +217,38 @@ describe('unplayable releases', () => {
     expect((await picked.json<StreamResolveReadyResponse>()).selectedSource.infoHash).toBe(ZIP);
     expect((await resolve(`torrentio_${'c3'.repeat(20)}_0`)).status).toBe(404);
   });
+
+  it('lets an explicit early search consider retail-labeled releases of an unreleased movie', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = new URL(String(input instanceof Request ? input.url : input));
+      if (url.hostname === 'api.themoviedb.org') {
+        return Response.json({
+          id: 4747, title: 'Early Test', original_title: 'Early Test', release_date: '2099-01-01', original_language: 'en',
+          genres: [], runtime: 120, imdb_id: 'tt4747474', external_ids: { imdb_id: 'tt4747474' }, credits: { cast: [] },
+          videos: { results: [] }, recommendations: { results: [] }, release_dates: { results: [] }, alternative_titles: { titles: [] },
+        });
+      }
+      if (url.hostname === 'torrentio.strem.fun') {
+        return Response.json({ streams: [
+          { name: 'Torrentio\n1080p', title: 'Early.Test.2099.1080p.WEB-DL.x264-LEAK.mkv\n👤 40 💾 4 GB', infoHash: GOOD, behaviorHints: { filename: 'Early.Test.2099.1080p.WEB-DL.x264-LEAK.mkv', videoSize: 4e9 } },
+        ] });
+      }
+      if (url.pathname.endsWith('/torrents/checkcached')) return Response.json({ success: true, data: { [GOOD]: {} } });
+      if (url.pathname.endsWith('/torrents/mylist')) {
+        return Response.json({ success: true, data: [{ id: 3, hash: GOOD, name: 'leak', size: 4e9, progress: 1, download_finished: true, download_present: true, files: [{ id: 0, name: 'Early.Test.2099.1080p.WEB-DL.x264-LEAK.mkv', size: 4e9 }] }] });
+      }
+      if (url.pathname.endsWith('/stream/createstream')) {
+        return Response.json({ success: true, data: { hls_url: 'https://cdn.example.test/e.m3u8', metadata: { video: { duration: '7200' } } } });
+      }
+      if (url.pathname.endsWith('/usenet/checkcached')) return Response.json({ success: true, data: {} });
+      return Response.json({ streams: [] });
+    });
+    const resolve = (searchEarly?: boolean) => app.fetch(new Request('http://localhost/api/stream/resolve', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tmdbId: 4747, mediaType: 'movie', searchEarly }),
+    }), env as unknown as AppBindings);
+    expect((await resolve()).status).toBe(404);
+    const early = await resolve(true);
+    expect(early.status).toBe(200);
+    expect((await early.json<StreamResolveReadyResponse>()).selectedSource.infoHash).toBe(GOOD);
+  });
 });

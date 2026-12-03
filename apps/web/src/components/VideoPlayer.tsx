@@ -594,6 +594,7 @@ export function VideoPlayer({
             imdbId: target.details?.imdbId ?? null,
             title: target.item.title,
             year: target.item.releaseDate ? Number(target.item.releaseDate.slice(0, 4)) : null,
+            searchEarly: target.searchEarly,
           },
           controller.signal,
         );

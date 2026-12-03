@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { CalendarClock, Check, Download, Library, Play, Plus, X } from 'lucide-react';
+import { CalendarClock, Check, Download, Library, Play, Plus, Search, X } from 'lucide-react';
 import type {
   EpisodeItem,
   LibraryStatus,
@@ -30,6 +30,8 @@ export interface PlayLaunchTarget {
   episode?: number;
   episodeName?: string;
   resumeSeconds?: number;
+  /** Look for an early copy of a title that isn't out yet. */
+  searchEarly?: boolean;
 }
 
 interface TitleDetailsModalProps {
@@ -279,6 +281,17 @@ function TitleDetailsContent({
                     <CalendarClock className="h-4 w-4" aria-hidden="true" />
                     {upcoming}
                   </span>
+                )}
+                {upcoming && target && (
+                  <button
+                    type="button"
+                    disabled={!historyRequest}
+                    onClick={() => onPlay({ ...target, searchEarly: true })}
+                    className="inline-flex min-h-11 items-center gap-2 rounded-md bg-white/15 px-4 text-sm font-semibold text-white backdrop-blur transition hover:bg-white/25 disabled:opacity-55"
+                  >
+                    <Search className="h-4 w-4" aria-hidden="true" />
+                    Search for an early copy
+                  </button>
                 )}
                 {!upcoming && (!libraryOnly || library?.inLibrary) && <button
                   type="button"

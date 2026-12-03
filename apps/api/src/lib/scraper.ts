@@ -79,6 +79,8 @@ export interface ScrapeQuery {
   tmdbSeasons?: number[];
   /** Length of the requested episode, for judging episode bitrates. */
   episodeRuntimeMinutes?: number | null;
+  /** The viewer is deliberately looking for an early copy of an unreleased title. */
+  searchEarly?: boolean;
 }
 
 /** Season/episode labels a release may carry and still be the requested episode. */
@@ -641,7 +643,7 @@ const RETAIL_SOURCE_LABEL = /\b(web[\s._-]?(?:dl|rip)|web|webdl|bluray|blu[\s._-
  * .exe. Theater captures are still allowed (the player warns before playing them).
  */
 function claimsRetailBeforeRelease(query: ScrapeQuery, candidate: RawCandidateSource): boolean {
-  if (!query.isUnreleased) return false;
+  if (!query.isUnreleased || query.searchEarly) return false;
   const label = `${candidate.title} ${candidate.fileName ?? ''}`;
   return RETAIL_SOURCE_LABEL.test(label) && !hasTheaterCaptureTags(candidate.title, candidate.fileName);
 }
@@ -671,6 +673,7 @@ export async function discoverSourceCandidates(
     query.title ? normalizeReleaseTitle(query.title) : '-',
     query.year ?? '-',
     query.seasonYear ?? '-',
+    query.isUnreleased && query.searchEarly ? 'early' : 'std',
   ].join(':');
 
   const cached = await getEdgeCache<RawCandidateSource[]>(cacheKey);

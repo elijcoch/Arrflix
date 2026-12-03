@@ -88,6 +88,7 @@ function TitleDetails({ id, type, target }: { id: number; type: MediaType; targe
           {title.runtime ? <Text style={text.body}>{title.runtime} min</Text> : null}
         </View>
         {type === 'movie' && upcoming ? <Button label={upcoming} icon="calendar" variant="light" disabled onPress={() => {}} /> : null}
+        {type === 'movie' && upcoming ? <Button label="Search for an early copy" icon="search" onPress={() => router.push(playerHref(title))} /> : null}
         {type === 'movie' && !upcoming ? <Button label={movieResume ? 'Resume' : 'Play'} icon="play" variant="light" onPress={() => router.push(playerHref(title))} /> : null}
         {type === 'movie' && movieResume ? <Progress value={watchedFraction(history[0])} /> : null}
         <Button label={saved ? 'Remove from My List' : 'Add to My List'} icon={saved ? 'checkmark' : 'add'} disabled={saving} onPress={() => void toggleList()} />

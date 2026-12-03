@@ -1,4 +1,4 @@
-import { assessStreamQualityWarning, type EpisodeItem, type MediaDetails, type MediaType, type WatchHistoryItem } from '@arrflix/shared';
+import { assessStreamQualityWarning, upcomingReleaseLabel, type EpisodeItem, type MediaDetails, type MediaType, type WatchHistoryItem } from '@arrflix/shared';
 import { useEvent, useEventListener } from 'expo';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as ScreenOrientation from 'expo-screen-orientation';
@@ -78,6 +78,8 @@ function Playback({ title, entry, episode, close }: {
     imdbId: title.imdbId, isAnime: title.isAnime,
     year: title.releaseDate ? Number(title.releaseDate.slice(0, 4)) : undefined,
     season: episode?.season, episode: episode?.episode,
+    // The player only opens for an unreleased title through "Search for an early copy".
+    searchEarly: Boolean(upcomingReleaseLabel(title.releaseDate)),
   }), [episode?.episode, episode?.season, title.id, title.imdbId, title.isAnime, title.mediaType, title.releaseDate, title.title]);
   const stream = useStream(api, request, prepareManifest);
   const [approvedCapture, setApprovedCapture] = useState<string | null>(null);
