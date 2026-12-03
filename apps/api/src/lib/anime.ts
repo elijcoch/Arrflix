@@ -22,6 +22,11 @@ export interface ArmMappingEntry {
   tmdbSeason: number | null;
   media: string | null;
   episodeCount: number | null;
+  /** Kitsu air dates (YYYY-MM-DD), used to place TMDB episodes in the right cour. */
+  startDate?: string | null;
+  endDate?: string | null;
+  /** Latin titles Kitsu lists for this entry (canonical, English, romaji, abbreviations). */
+  titles?: string[];
 }
 
 export interface AnimeMetadata {
@@ -45,6 +50,120 @@ export interface EpisodeNumberingResolution {
 export interface KitsuTarget {
   kitsuId: number;
   episode: number;
+  /** Season number release groups usually give this cour (its order among the show's TV cours). */
+  releaseSeason?: number;
+}
+
+const DAY_MS = 86_400_000;
+
+const GENERIC_TITLE_WORDS = new Set([
+  'the', 'a', 'an', 'of', 'no', 'to', 'and', 'season', 'seasons', 'part', 'cour', 'arc', 'hen', 'tv', 'movie', 'final',
+  'nd', 'rd', 'th', 'st', 'special', 'specials', 'ova', 'ona', 'series', 'ii', 'iii', 'iv', 'vi', 'dai', 'ki', 'shou',
+  '2nd', '3rd', '4th', '5th', '1st', 'new', 'edition',
+]);
+
+/** Lowercase romaji-tolerant tokens: macrons dropped and long vowels folded ("Kaiyū" = "Kaiyuu" = "kaiyu"). */
+export function romajiTokens(text: string): string[] {
+  return text.normalize('NFKD').toLowerCase()
+    .replace(/\p{M}/gu, '')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .replace(/([aeiou])\1+/g, '$1')
+    .replace(/ou/g, 'o')
+    .split(' ')
+    .filter(Boolean);
+}
+
+/**
+ * Distinctive title phrases of the show's *other* cours/arcs (e.g. "shimetsu kaiyu zenpen" when the
+ * requested episode belongs to the first season). A release or file naming one of them is a different
+ * arc even when its episode number matches.
+ */
+export function otherCourPhrases(meta: AnimeMetadata, targetKitsuId: number | null | undefined, showTitles: string[]): string[][] {
+  if (!targetKitsuId) return [];
+  const series = (meta.kitsuEntries ?? []).filter((e) => e.kitsuId !== null && (e.media === 'TV' || e.media === 'ONA') && e.titles?.length);
+  if (!series.some((e) => e.kitsuId === targetKitsuId) || series.length < 2) return [];
+  const baseWords = new Set(showTitles.flatMap(romajiTokens));
+  const phrasesFor = (entry: ArmMappingEntry) => (entry.titles ?? [])
+    .flatMap((title) => title.split(/\s*(?:[:/|]|\s-\s)\s*/))
+    .map((part) => romajiTokens(part).filter((word) => !baseWords.has(word) && !GENERIC_TITLE_WORDS.has(word) && !/^\d+$/.test(word)))
+    .filter((words) => words.length > 0 && words.join('').length >= 5);
+  const targetWords = new Set(series.filter((e) => e.kitsuId === targetKitsuId).flatMap(phrasesFor).flat());
+  const owners = new Map<string, Set<number>>();
+  const all: string[][] = [];
+  for (const entry of series) {
+    for (const words of phrasesFor(entry)) {
+      const key = words.join(' ');
+      if (!owners.has(key)) { owners.set(key, new Set()); if (entry.kitsuId !== targetKitsuId) all.push(words); }
+      owners.get(key)!.add(entry.kitsuId!);
+    }
+  }
+  return all.filter((words) => {
+    const key = words.join(' ');
+    return !owners.get(key)!.has(targetKitsuId) && !words.every((word) => targetWords.has(word));
+  });
+}
+
+/**
+ * Distinctive phrases of the requested cour itself, when it isn't the show's first one
+ * (e.g. "thousand year blood war" for Bleach S2). Releases naming them are the right arc.
+ */
+export function targetCourPhrases(meta: AnimeMetadata, targetKitsuId: number | null | undefined, showTitles: string[]): string[][] {
+  if (!targetKitsuId) return [];
+  const series = (meta.kitsuEntries ?? [])
+    .filter((e) => e.kitsuId !== null && e.media === 'TV' && e.titles?.length && e.startDate)
+    .sort((a, b) => (a.startDate! < b.startDate! ? -1 : 1));
+  const target = series.find((e) => e.kitsuId === targetKitsuId);
+  if (!target || series[0] === target) return [];
+  const baseWords = new Set(showTitles.flatMap(romajiTokens));
+  const phrasesOf = (entry: ArmMappingEntry) => (entry.titles ?? [])
+    .flatMap((title) => title.split(/\s*(?:[:/|]|\s-\s)\s*/))
+    .map((part) => romajiTokens(part).filter((word) => !baseWords.has(word) && !GENERIC_TITLE_WORDS.has(word) && !/^\d+$/.test(word)))
+    .filter((words) => words.length > 0 && words.join('').length >= 6);
+  const firstWords = new Set(phrasesOf(series[0]!).flat());
+  return phrasesOf(target).filter((words) => !words.every((word) => firstWords.has(word)));
+}
+
+/** True when the label contains every word of one of the phrases. */
+export function labelHasPhrase(label: string | null | undefined, phrases: string[][]): boolean {
+  if (!label || phrases.length === 0) return false;
+  const words = new Set(romajiTokens(label));
+  return phrases.some((phrase) => phrase.every((word) => words.has(word)));
+}
+
+function dateMs(value?: string | null): number | null {
+  if (!value || !/^\d{4}-\d{2}-\d{2}/.test(value)) return null;
+  const ms = Date.parse(value.slice(0, 10));
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/**
+ * Place a TMDB episode in the Kitsu cour that was airing on its air date. TMDB regularly merges cours
+ * into one season (Jujutsu Kaisen S1 = 59 episodes) after ARM's season mapping was written, so the
+ * mapped season number alone can point at the wrong cour.
+ */
+function pickCourByAirDate(
+  entries: ArmMappingEntry[],
+  params: { season: number; episode: number; airDate?: string | null; seasonEpisodes?: Array<{ episodeNumber: number; airDate?: string | null }>; tmdbSeasons?: number[] },
+): KitsuTarget | null {
+  const aired = dateMs(params.airDate);
+  if (aired === null || !params.seasonEpisodes?.length) return null;
+  const knownSeasons = new Set(params.tmdbSeasons ?? []);
+  const series = entries
+    .filter((e) => e.kitsuId !== null && e.media === 'TV' && dateMs(e.startDate) !== null)
+    .sort((a, b) => dateMs(a.startDate)! - dateMs(b.startDate)!);
+  // Cours mapped to this season, plus ones whose mapped season no longer exists on TMDB.
+  const pool = series.filter((e) => e.tmdbSeason === params.season ||
+    (e.tmdbSeason !== null && knownSeasons.size > 0 && !knownSeasons.has(e.tmdbSeason)));
+  if (pool.length < 2 && !pool.some((e) => e.episodeCount && params.episode > e.episodeCount)) return null;
+  const cour = [...pool].reverse().find((e) => dateMs(e.startDate)! <= aired + 3 * DAY_MS);
+  if (!cour) return null;
+  const courStart = dateMs(cour.startDate)! - 3 * DAY_MS;
+  const courEpisode = params.seasonEpisodes.filter((ep) => {
+    const at = dateMs(ep.airDate);
+    return at !== null && at >= courStart && ep.episodeNumber <= params.episode;
+  }).length;
+  if (courEpisode <= 0 || (cour.episodeCount && courEpisode > cour.episodeCount + 1)) return null;
+  return { kitsuId: cour.kitsuId!, episode: courEpisode, releaseSeason: series.indexOf(cour) + 1 };
 }
 
 interface AniListResponse {
@@ -76,6 +195,11 @@ interface KitsuAnimeListResponse {
     id?: string;
     attributes?: {
       episodeCount?: number | null;
+      startDate?: string | null;
+      endDate?: string | null;
+      canonicalTitle?: string | null;
+      titles?: Record<string, string | null> | null;
+      abbreviatedTitles?: string[] | null;
     } | null;
   }>;
 }
@@ -245,7 +369,7 @@ async function fetchArmMappings(tmdbId: number): Promise<ArmMappingEntry[]> {
 
     const mapped = raw
       .filter((entry) => typeof entry.kitsu === 'number' && entry.kitsu > 0)
-      .map((entry) => ({
+      .map((entry): ArmMappingEntry => ({
         kitsuId: entry.kitsu ?? null,
         anilistId: entry.anilist ?? null,
         malId: entry.myanimelist ?? null,
@@ -265,14 +389,17 @@ async function fetchArmMappings(tmdbId: number): Promise<ArmMappingEntry[]> {
       }
     }
 
-    const multiCourKitsuIds = Array.from(tvBySeason.values())
-      .filter((group) => group.length > 1)
-      .flatMap((group) => group.map((g) => g.kitsuId!));
+    // Episode counts and air dates for every series entry: TMDB often merges or re-splits seasons after
+    // ARM's mapping was written, so cours are placed by air date rather than trusting the season number.
+    const seriesKitsuIds = [...new Set(mapped
+      .filter((item) => (item.media === 'TV' || item.media === 'ONA') && item.kitsuId !== null)
+      .map((item) => item.kitsuId!))];
+    void tvBySeason;
 
-    if (multiCourKitsuIds.length > 1 && multiCourKitsuIds.length <= 12) {
+    if (seriesKitsuIds.length > 1 && seriesKitsuIds.length <= 20) {
       try {
         const kitsuRes = await fetch(
-          `https://kitsu.io/api/edge/anime?filter[id]=${multiCourKitsuIds.join(',')}&fields[anime]=episodeCount`,
+          `https://kitsu.io/api/edge/anime?filter[id]=${seriesKitsuIds.join(',')}&fields[anime]=episodeCount,startDate,endDate,canonicalTitle,titles,abbreviatedTitles&page[limit]=20`,
           {
             headers: {
               Accept: 'application/vnd.api+json',
@@ -283,17 +410,19 @@ async function fetchArmMappings(tmdbId: number): Promise<ArmMappingEntry[]> {
         );
         if (kitsuRes.ok) {
           const kitsuJson = (await kitsuRes.json()) as KitsuAnimeListResponse;
-          const counts = new Map<number, number | null>();
+          const attrs = new Map<number, NonNullable<NonNullable<KitsuAnimeListResponse['data']>[number]['attributes']>>();
           for (const item of kitsuJson.data ?? []) {
             const idNum = Number.parseInt(item.id || '', 10);
-            if (Number.isFinite(idNum)) {
-              counts.set(idNum, item.attributes?.episodeCount ?? null);
-            }
+            if (Number.isFinite(idNum) && item.attributes) attrs.set(idNum, item.attributes);
           }
           for (const entry of mapped) {
-            if (entry.kitsuId !== null && counts.has(entry.kitsuId)) {
-              entry.episodeCount = counts.get(entry.kitsuId) ?? null;
-            }
+            const found = entry.kitsuId !== null ? attrs.get(entry.kitsuId) : undefined;
+            if (!found) continue;
+            entry.episodeCount = found.episodeCount ?? null;
+            entry.startDate = found.startDate ?? null;
+            entry.endDate = found.endDate ?? null;
+            entry.titles = [found.canonicalTitle, found.titles?.en, found.titles?.en_jp, ...(found.abbreviatedTitles ?? [])]
+              .filter((t): t is string => typeof t === 'string' && t.length <= 90 && /^[\p{Script=Latin}\p{N}\p{P}\p{Zs}\p{M}]+$/u.test(t));
           }
         }
       } catch {
@@ -319,6 +448,9 @@ export function pickKitsuTargetsForEpisode(
     episode?: number;
     relativeEpisode?: number;
     absoluteEpisode?: number;
+    airDate?: string | null;
+    seasonEpisodes?: Array<{ episodeNumber: number; airDate?: string | null }>;
+    tmdbSeasons?: number[];
   },
 ): KitsuTarget[] {
   const entries = meta.kitsuEntries ?? [];
@@ -345,6 +477,11 @@ export function pickKitsuTargetsForEpisode(
     // TMDB Season 0 Specials are not sequentially indexed on Kitsu continuous entries (`kitsu:12:33` is main series Ep 33)
     if (season === 0) {
       return [];
+    }
+
+    if (typeof params.episode === 'number') {
+      const byDate = pickCourByAirDate(entries, { ...params, season, episode: params.episode });
+      if (byDate) return [byDate];
     }
 
     const seasonTvMatches = entries.filter(
@@ -399,7 +536,7 @@ export async function resolveAnimeMetadata(
   },
   ctx?: ExecutionContext,
 ): Promise<AnimeMetadata> {
-  const cacheKey = `anime:meta:v2:${params.mediaType}:${params.tmdbId}:${normalizeTitleKey(params.title)}`;
+  const cacheKey = `anime:meta:v3:${params.mediaType}:${params.tmdbId}:${normalizeTitleKey(params.title)}`;
   const cached = await getEdgeCache<AnimeMetadata>(cacheKey);
   if (cached) {
     return cached;

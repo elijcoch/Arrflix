@@ -187,12 +187,17 @@ export interface StreamQualityWarning {
 
 const MEDIA_EXT_PATTERN = /\.(mp4|mkv|webm|m4v|mov|avi|ts|srt|vtt)$/i;
 const UNSAFE_OR_NON_FEATURE_PATTERN =
-  /([\u202a-\u202e\u2066-\u2069]|\.(?:exe|scr|lnk|bat|cmd|msi|com|apk|rar|7z|zip|iso)(?:\b|$)|\b(?:official[\s._-]+)?(?:trailers?|teasers?|tsr\d*(?:\.\d+)?|sneak[\s._-]?peek|tv[\s._-]?spot|featurettes?|promos?|ncop\d*|nced\d*|samples?)\b)/i;
+  /([\u202a-\u202e\u2066-\u2069]|\.(?:exe|scr|lnk|bat|cmd|msi|com|apk|rar|7z|zip|iso)(?:\.(?:mkv|mp4|avi|m4v|webm|mov))?\s*(?:$|[\r\n&])|\b(?:official[\s._-]+)?(?:trailers?|teasers?|tsr\d*(?:\.\d+)?|sneak[\s._-]?peek|tv[\s._-]?spot|featurettes?|promos?|ncop\d*|nced\d*|samples?)\b)/i;
 const THEATER_CAPTURE_EXPLICIT_PATTERN =
   /\b(camrip|cam-?rip|hdcam|hd-?cam|hdts|hd-?ts|telesync|tele-?sync|hdtc|hd-?tc|telecine|screener|dvdscr|bdscr|webscr|workprint|pdvd|predvd|hqcam|hq-?cam|hqts|hq-?ts|1xbet)\b/i;
 const THEATER_CAPTURE_SHORT_TAG_PATTERN = /(?:^|[\s._\[(-])(cam|ts|tc)(?=$|[\s._\])-])/i;
 
-/** Detect fake executable/archive bait, bidi spoofing, and trailer/teaser/sample releases. */
+/**
+ * Detect fake executable/archive bait, bidi spoofing, and trailer/teaser/sample releases. Executable and
+ * archive extensions only count at the end of a name (or right before a video extension, as in
+ * "Film.exe.mkv"), so a site prefix like "www.Torrenting.com - Movie"
+ * isn't mistaken for a program.
+ */
 export function hasUnsafeOrNonFeatureTags(...labels: Array<string | null | undefined>): boolean {
   return labels.some((raw) => Boolean(raw && UNSAFE_OR_NON_FEATURE_PATTERN.test(raw)));
 }

@@ -6,10 +6,10 @@ import {
   type StreamResolveReadyResponse,
   type StreamResolveRequest,
 } from '@arrflix/shared';
-import { resolveEpisodeNumbering } from '../lib/anime';
+import { labelHasPhrase, resolveEpisodeNumbering } from '../lib/anime';
 import { getExecutionContextSafe } from '../lib/edgeCache';
 import { resolveRequestedProfileKidsMode } from '../lib/profilePin';
-import { discoverRankedSources } from '../lib/scraper';
+import { discoverRankedSources, resolveEpisodeIdentity, type ScrapeQuery } from '../lib/scraper';
 import { getMediaDetails, getSeasonDetails, KidsRestrictedError } from '../lib/tmdb';
 import { InvalidVideoSourceError, tryGetDebridProvider } from '../lib/debrid';
 import { selectBestVideoFile } from '../lib/ranker';
@@ -97,11 +97,8 @@ streamRoutes.post('/stream/resolve', async (c) => {
     details?.releaseDate && Date.parse(details.releaseDate) > Date.now(),
   );
   let seasonDetails: SeasonDetails | null = null;
-  if (
-    body.mediaType === 'tv' &&
-    typeof body.season === 'number' &&
-    (body.season === 0 || (resolvedIsAnime && body.season > 1))
-  ) {
+  // Episode names and air dates sharpen file matching and place anime episodes in the right cour.
+  if (body.mediaType === 'tv' && typeof body.season === 'number') {
     try {
       seasonDetails = await getSeasonDetails(c.env, body.tmdbId, body.season, ctx);
     } catch {
@@ -168,9 +165,7 @@ streamRoutes.post('/stream/resolve', async (c) => {
     return c.json({ error: 'No debrid service is configured on this server.', code: 'DEBRID_NOT_CONFIGURED' }, 503);
   }
 
-  const ranked = await discoverRankedSources(
-    c.env,
-    {
+  const scrapeQuery: ScrapeQuery = {
       tmdbId: body.tmdbId,
       imdbId,
       mediaType: body.mediaType,
@@ -190,10 +185,14 @@ streamRoutes.post('/stream/resolve', async (c) => {
       runtimeMinutes,
       isUnreleased,
       originalLanguage: details?.originalLanguage ?? null,
-    },
-    ctx,
-    profileMode.preferences,
-  );
+      episodeAirDate: matchedEpisode?.airDate ?? null,
+      seasonEpisodes: seasonDetails?.episodes?.map((ep) => ({ episodeNumber: ep.episodeNumber, airDate: ep.airDate })),
+      tmdbSeasons: details?.seasons?.map((season) => season.seasonNumber),
+  };
+  const [ranked, identity] = await Promise.all([
+    discoverRankedSources(c.env, scrapeQuery, ctx, profileMode.preferences),
+    resolveEpisodeIdentity(scrapeQuery, ctx),
+  ]);
 
   if (ranked.length === 0) {
     return c.json(
@@ -214,6 +213,10 @@ streamRoutes.post('/stream/resolve', async (c) => {
     title,
     isAnime: resolvedIsAnime,
     runtimeMinutes,
+    alternateEpisodes: identity.aliases,
+    rejectFile: identity.otherArcPhrases.length
+      ? (path: string) => labelHasPhrase(path, identity.otherArcPhrases)
+      : undefined,
   };
 
   // Skip cached releases whose file list has no video for this movie/episode (e.g. a .zip batch),
@@ -253,6 +256,8 @@ streamRoutes.post('/stream/resolve', async (c) => {
         preferredAudioLanguages: audioLanguages,
         isAnime: resolvedIsAnime,
         runtimeMinutes,
+        alternateEpisodes: identity.aliases,
+        otherArcPhrases: identity.otherArcPhrases,
         ctx,
       }, provider);
       return c.json(resolved);

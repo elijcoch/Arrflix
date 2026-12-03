@@ -9,6 +9,10 @@ import { tryGetDebridProvider } from './debrid';
 import {
   matchesRequestedEpisode,
   pickKitsuTargetsForEpisode,
+  type KitsuTarget,
+  labelHasPhrase,
+  otherCourPhrases,
+  targetCourPhrases,
   queryKnabenApi,
   queryNyaaAnime,
   querySubsPleaseAnime,
@@ -67,6 +71,63 @@ export interface ScrapeQuery {
   isUnreleased?: boolean;
   /** TMDB original language (ISO 639-1); untagged releases usually carry this audio track. */
   originalLanguage?: string | null;
+  /** Air date of the requested episode and its season's episode list, for placing anime cours. */
+  episodeAirDate?: string | null;
+  seasonEpisodes?: Array<{ episodeNumber: number; airDate?: string | null }>;
+  /** Season numbers TMDB currently lists for the show. */
+  tmdbSeasons?: number[];
+}
+
+/** Season/episode labels a release may carry and still be the requested episode. */
+export interface EpisodeLabelRules {
+  pairs: Array<[season: number, episode: number]>;
+  seasons: Set<number>;
+  absoluteEpisode?: number;
+  isAnime?: boolean;
+}
+
+const SEASON_EPISODE_LABEL = /(?:^|[^a-z0-9])s(\d{1,3})[\s._-]*e(\d{1,4})(?:[\s._]*(?:-|~|to)[\s._]*(?:s\d{1,3})?[\s._-]*e?(\d{1,4})(?![\dpi]))?(?!\d)/i;
+const CROSS_EPISODE_LABEL = /(?:^|[^a-z0-9])(\d{1,2})x(\d{2,3})(?![\dp])/i;
+const EPISODE_WORD_LABEL = /(?:^|[^a-z0-9])(?:episode|ep)[\s._-]*0*(\d{1,4})(?![\d-~])/i;
+const SEASON_RANGE_LABEL = /(?:^|[^a-z0-9])(?:s|seasons?[\s._-]*)(\d{1,2})[\s._]*(?:-|~|to|&)[\s._]*s?(\d{1,2})(?!\d)/gi;
+const SEASON_ONLY_LABEL = /(?:^|[^a-z0-9])(?:s(\d{1,2})(?![\s._-]*e\d)|season[\s._-]*(\d{1,2}))(?!\d)/gi;
+
+/**
+ * True when a release name says it is a different episode or season than the one requested
+ * (e.g. "JUJUTSU.KAISEN.S03E01" for TMDB S1E25, or a Season 2 pack for Season 1). Names without
+ * season/episode markers are left to the file-level match.
+ */
+export function episodeLabelConflicts(label: string | null | undefined, rules: EpisodeLabelRules): boolean {
+  if (!label) return false;
+  const text = label.replace(/\b(?:19|20)\d{2}\b/g, ' ');
+  // An explicit "Episode 34" / "Ep034" must be one of the numbers this episode goes by.
+  const numbered = text.match(EPISODE_WORD_LABEL);
+  if (numbered) {
+    const allowed = new Set([...rules.pairs.map(([, e]) => e), ...(rules.absoluteEpisode !== undefined ? [rules.absoluteEpisode] : [])]);
+    if (!allowed.has(Number(numbered[1]))) return true;
+  }
+  const episodeMatch = text.match(SEASON_EPISODE_LABEL) ?? text.match(CROSS_EPISODE_LABEL);
+  if (episodeMatch) {
+    const season = Number(episodeMatch[1]);
+    const first = Number(episodeMatch[2]);
+    const last = episodeMatch[3] !== undefined ? Number(episodeMatch[3]) : first;
+    const covers = (episode: number) => episode >= first && episode <= Math.max(first, last);
+    if (rules.pairs.some(([s, e]) => s === season && covers(e))) return false;
+    const abs = rules.absoluteEpisode;
+    // Anime is often numbered absolutely ("S01E48", or just the season's cour with absolute numbers).
+    if (abs !== undefined && covers(abs) && (rules.isAnime || season === 1)) return false;
+    return true;
+  }
+
+  const seasonsNamed = new Set<number>();
+  for (const match of text.matchAll(SEASON_RANGE_LABEL)) {
+    const from = Number(match[1]);
+    const to = Number(match[2]);
+    if (to >= from && to - from < 40) for (let n = from; n <= to; n += 1) seasonsNamed.add(n);
+  }
+  for (const match of text.matchAll(SEASON_ONLY_LABEL)) seasonsNamed.add(Number(match[1] ?? match[2]));
+  if (seasonsNamed.size === 0) return false;
+  return ![...seasonsNamed].some((season) => rules.seasons.has(season));
 }
 
 function normalizeReleaseTitle(title: string): string {
@@ -492,8 +553,16 @@ export async function discoverRankedSources(
   ctx?: ExecutionContext,
   preferences?: PlaybackPreferences,
 ): Promise<StreamSource[]> {
-  const candidates = await discoverSourceCandidates(env, query, ctx);
+  const [candidates, identity] = await Promise.all([
+    discoverSourceCandidates(env, query, ctx),
+    resolveEpisodeIdentity(query, ctx),
+  ]);
+  const arcPhrases = identity.targetArcPhrases;
   return rankStreamSources(candidates, {
+    // When TMDB files a later arc as "season 2", plain "S02E14" may be the original series; prefer arc-named releases.
+    bonus: arcPhrases.length
+      ? (candidate) => (labelHasPhrase(`${candidate.title} ${candidate.fileName ?? ''}`, arcPhrases) ? 3_000 : 0)
+      : undefined,
     isAnime: query.isAnime,
     limit: 20,
     preferences,
@@ -501,6 +570,65 @@ export async function discoverRankedSources(
     originalLanguage: query.originalLanguage,
     mediaType: query.mediaType,
   });
+}
+
+export interface EpisodeIdentity {
+  searchTitles: string[];
+  kitsuTargets: KitsuTarget[];
+  /** Other season/episode labels release groups use for this episode (e.g. S02E01 for TMDB S1E25). */
+  aliases: Array<[season: number, episode: number]>;
+  /** Title phrases of the show's other arcs; a release or file naming one is the wrong arc. */
+  otherArcPhrases: string[][];
+  /** Phrases naming the requested arc when it isn't the first (preferred in ranking). */
+  targetArcPhrases: string[][];
+}
+
+const MULTI_ARC_PACK = /\b(batch|complete|collection|seasons?\s*\d+\s*[-~&+]|s\d{1,2}\s*[-+~&]\s*s?\d{1,2})/i;
+
+/** A single-arc release (or the specific file in a pack) named after one of the show's other arcs. */
+function namesOtherArc(candidate: Pick<RawCandidateSource, 'title' | 'fileName'>, phrases: string[][]): boolean {
+  if (phrases.length === 0) return false;
+  if (candidate.fileName) return labelHasPhrase(candidate.fileName.split(/[\\/]/).slice(-2).join(' '), phrases);
+  return !MULTI_ARC_PACK.test(candidate.title) && labelHasPhrase(candidate.title, phrases);
+}
+
+/** Work out how releases may label the requested episode, and which arc names rule a release out. */
+export async function resolveEpisodeIdentity(query: ScrapeQuery, ctx?: ExecutionContext): Promise<EpisodeIdentity> {
+  if (!query.isAnime || !query.title) {
+    return {
+      searchTitles: query.title ? [query.title, ...(query.alternativeTitles ?? [])] : [],
+      kitsuTargets: [], aliases: [], otherArcPhrases: [], targetArcPhrases: [],
+    };
+  }
+  const animeMeta = await resolveAnimeMetadata(
+    {
+      tmdbId: query.tmdbId,
+      mediaType: query.mediaType,
+      title: query.title,
+      originalTitle: query.originalTitle,
+      alternativeTitles: query.alternativeTitles,
+    },
+    ctx,
+  );
+  const kitsuTargets = pickKitsuTargetsForEpisode(animeMeta, {
+    mediaType: query.mediaType,
+    season: query.season,
+    episode: query.episode,
+    relativeEpisode: query.relativeEpisode,
+    absoluteEpisode: query.absoluteEpisode,
+    airDate: query.episodeAirDate,
+    seasonEpisodes: query.seasonEpisodes,
+    tmdbSeasons: query.tmdbSeasons,
+  });
+  // Only TMDB's own titles define the show's name: AniList's search can return a later season's title.
+  const showTitles = [query.title, query.originalTitle ?? ''];
+  return {
+    searchTitles: animeMeta.searchTitles,
+    kitsuTargets,
+    aliases: kitsuTargets.filter((t) => t.releaseSeason).map((t) => [t.releaseSeason!, t.episode]),
+    otherArcPhrases: kitsuTargets.length === 1 ? otherCourPhrases(animeMeta, kitsuTargets[0]!.kitsuId, showTitles) : [],
+    targetArcPhrases: kitsuTargets.length === 1 ? targetCourPhrases(animeMeta, kitsuTargets[0]!.kitsuId, showTitles) : [],
+  };
 }
 
 /** Query every scraper, filter to matching playable releases, and mark which ones the debrid service has cached. */
@@ -511,7 +639,7 @@ export async function discoverSourceCandidates(
 ): Promise<RawCandidateSource[]> {
   const provider = tryGetDebridProvider(env);
   const cacheKey = [
-    'scrape:v9',
+    'scrape:v10',
     provider?.id ?? 'none',
     query.mediaType,
     query.tmdbId,
@@ -529,31 +657,8 @@ export async function discoverSourceCandidates(
     return cached;
   }
 
-  let searchTitles: string[] = [];
-  let kitsuTargets: Array<{ kitsuId: number; episode: number }> = [];
-
-  if (query.isAnime && query.title) {
-    const animeMeta = await resolveAnimeMetadata(
-      {
-        tmdbId: query.tmdbId,
-        mediaType: query.mediaType,
-        title: query.title,
-        originalTitle: query.originalTitle,
-        alternativeTitles: query.alternativeTitles,
-      },
-      ctx,
-    );
-    searchTitles = animeMeta.searchTitles;
-    kitsuTargets = pickKitsuTargetsForEpisode(animeMeta, {
-      mediaType: query.mediaType,
-      season: query.season,
-      episode: query.episode,
-      relativeEpisode: query.relativeEpisode,
-      absoluteEpisode: query.absoluteEpisode,
-    });
-  } else if (query.title) {
-    searchTitles = [query.title, ...(query.alternativeTitles ?? [])];
-  }
+  const identity = await resolveEpisodeIdentity(query, ctx);
+  const { searchTitles, kitsuTargets } = identity;
 
   const publicStremioScrapers: Array<{
     provider: 'torrentio' | 'comet' | 'mediafusion' | 'stremthru';
@@ -669,7 +774,22 @@ export async function discoverSourceCandidates(
     query.mediaType === 'movie' &&
     (query.runtimeMinutes == null || query.runtimeMinutes >= 45);
   const matchesRelease = createReleaseMatcher(query, searchTitles);
+  const episodeRules: EpisodeLabelRules | null =
+    query.mediaType === 'tv' && typeof query.season === 'number' && query.season > 0 && typeof query.episode === 'number'
+      ? {
+        pairs: [
+          [query.season, query.episode],
+          ...(query.relativeEpisode !== undefined ? [[query.season, query.relativeEpisode] as [number, number]] : []),
+          ...identity.aliases,
+        ],
+        seasons: new Set([query.season, ...kitsuTargets.flatMap((t) => (t.releaseSeason ? [t.releaseSeason] : []))]),
+        absoluteEpisode: query.absoluteEpisode,
+        isAnime: query.isAnime,
+      }
+      : null;
   const isPlayableCandidate = (candidate: RawCandidateSource) =>
+    !namesOtherArc(candidate, identity.otherArcPhrases) &&
+    !(episodeRules && episodeLabelConflicts(candidate.fileName || candidate.title, episodeRules)) &&
     !hasUnsafeOrNonFeatureTags(candidate.title, candidate.fileName, candidate.magnetOrLink) &&
     (!isFeatureFilm || candidate.sizeBytes <= 0 || candidate.sizeBytes >= MIN_FEATURE_MOVIE_BYTES) &&
     matchesRelease(candidate) &&

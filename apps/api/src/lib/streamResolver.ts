@@ -2,6 +2,7 @@ import type { DownloadStatus, PlaybackFile, StreamResolveResponse, StreamSource 
 import type { AppBindings } from '../types';
 import { getDebridProvider, InvalidVideoSourceError, type DebridItem, type DebridKind, type DebridProvider } from './debrid';
 import { getEdgeCache, setEdgeCache } from './edgeCache';
+import { labelHasPhrase } from './anime';
 import { selectBestVideoFile } from './ranker';
 
 const DOWNLOAD_CONTEXT_TTL_SECONDS = 4 * 60 * 60;
@@ -24,6 +25,8 @@ interface DownloadResolveContext {
   queued?: boolean;
   runtimeMinutes?: number | null;
   isTv?: boolean;
+  alternateEpisodes?: Array<[number, number]>;
+  otherArcPhrases?: string[][];
 }
 
 export interface ResolveOptions {
@@ -38,6 +41,9 @@ export interface ResolveOptions {
   preferredAudioLanguages?: string[];
   isAnime?: boolean;
   runtimeMinutes?: number | null;
+  /** Other labels for the same episode, and other arcs' names, from `resolveEpisodeIdentity`. */
+  alternateEpisodes?: Array<[number, number]>;
+  otherArcPhrases?: string[][];
   ctx?: ExecutionContext;
 }
 
@@ -84,6 +90,8 @@ function pickFileId(item: DebridItem, season: number | undefined, episode: numbe
     title: context.title,
     isAnime: context.isAnime,
     runtimeMinutes: context.runtimeMinutes,
+    alternateEpisodes: context.alternateEpisodes,
+    rejectFile: context.otherArcPhrases?.length ? (path) => labelHasPhrase(path, context.otherArcPhrases!) : undefined,
   });
   if (item.files && !chosen) {
     throw new InvalidVideoSourceError('Selected release does not contain a matching full feature or episode video file.');
@@ -116,6 +124,8 @@ export async function resolveOrQueueSource(
     hash: source.infoHash ?? undefined,
     runtimeMinutes: options.runtimeMinutes,
     isTv,
+    alternateEpisodes: options.alternateEpisodes,
+    otherArcPhrases: options.otherArcPhrases,
   };
 
   let existing = source.infoHash ? await provider.findByHash(kind, source.infoHash) : null;

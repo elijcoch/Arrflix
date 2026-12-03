@@ -170,6 +170,8 @@ export interface RankOptions {
   runtimeMinutes?: number | null;
   originalLanguage?: string | null;
   mediaType?: 'movie' | 'tv';
+  /** Extra score for a candidate, e.g. anime releases that name the requested arc. */
+  bonus?: (candidate: RawCandidateSource) => number;
 }
 
 function qualityScore(quality: StreamQuality, prefs: PlaybackPreferences): number {
@@ -331,7 +333,11 @@ export function rankStreamSources(
   options: RankOptions = {},
 ): StreamSource[] {
   const limit = options.limit ?? 20;
-  const scored = candidates.map((c) => scoreStreamCandidate(c, options));
+  const scored = candidates.map((c) => {
+    const item = scoreStreamCandidate(c, options);
+    const extra = options.bonus?.(c) ?? 0;
+    return extra ? { ...item, score: item.score + extra } : item;
+  });
   scored.sort((a, b) => b.score - a.score);
 
   const seen = new Set<string>();
@@ -613,9 +619,14 @@ export function selectBestVideoFile(
     title?: string | null;
     isAnime?: boolean;
     runtimeMinutes?: number | null;
+    /** Other season/episode labels for the same episode (e.g. S02E01 for TMDB S1E25). */
+    alternateEpisodes?: Array<[season: number, episode: number]>;
+    /** Rejects files that belong to a different arc (checked against the file name and its folder). */
+    rejectFile?: (fileAndFolder: string) => boolean;
   } = {},
 ): VideoFileCandidate | null {
-  const allVideos = files.filter((f) => VIDEO_EXT_PATTERN.test(f.name || f.short_name || ''));
+  const allVideos = files.filter((f) => VIDEO_EXT_PATTERN.test(f.name || f.short_name || '') &&
+    !options.rejectFile?.((f.name || f.short_name || '').split(/[\\/]/).slice(-2).join(' ')));
   if (allVideos.length === 0) {
     return null;
   }
@@ -675,6 +686,12 @@ export function selectBestVideoFile(
       new RegExp(`\\bs${sPad}e${ePad}(?!\\d)`, 'i'),
       new RegExp(`season[\\s._-]*0?${s}.*?(?:episode|ep)[\\s._-]*0?${e}(?!\\d)`, 'i'),
     ];
+    for (const [aliasSeason, aliasEpisode] of options.alternateEpisodes ?? []) {
+      explicitSeasonPatterns.push(
+        new RegExp(`s0*${aliasSeason}[\\s._-]*e0*${aliasEpisode}(?!\\d)`, 'i'),
+        new RegExp(`(?:^|[\\s._\\[(-])s0*${aliasSeason}[\\s._]*-[\\s._]*0*${aliasEpisode}(?:v\\d)?(?!\\d)`, 'i'),
+      );
+    }
     for (const pattern of explicitSeasonPatterns) {
       const hit = matchLargest(videoFiles.filter((f) => pattern.test(`${f.name || ''} ${f.short_name || ''}`)));
       if (hit) return hit;
