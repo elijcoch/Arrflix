@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import type {
   AuthSession,
   CatalogResponse,
+  MediaDetails,
   MediaItem,
   MyListItem,
   Profile,
@@ -21,6 +22,7 @@ import { ProfilePinDialog } from './components/ProfilePinDialog';
 import { OpeningIntro, ProfileTransition } from './components/SplashScreens';
 import { TitleDetailsModal, type PlayLaunchTarget } from './components/TitleDetailsModal';
 import { api, ApiError, PROFILE_RELOCK_EVENT, profileUnlockExpiresAt, setProfileUnlock } from './lib/api';
+import { resumePointFor } from './lib/resume';
 
 const AdminDashboard = lazy(() =>
   import('./components/AdminDashboard').then((m) => ({ default: m.AdminDashboard })),
@@ -472,11 +474,31 @@ export function App() {
     setDetailsItem(item);
   };
 
-  const handleQuickPlayItem = (item: MediaItem) => {
+  // Play from a card or the featured banner picks up where this profile left off, the same as
+  // Continue Watching: the saved position, or the next episode after a finished one.
+  const handleQuickPlayItem = async (item: MediaItem) => {
+    const opener = document.activeElement;
+    let history: WatchHistoryItem[] = [];
+    let details: MediaDetails | null = null;
+    if (profileId) {
+      try {
+        history = (await api.getTitleHistory(item.mediaType, item.id, profileId)).items;
+      } catch {
+        // Start from the beginning if progress can't be loaded.
+      }
+    }
+    if (item.mediaType === 'tv' && history.length > 0) {
+      details = await api.getMediaDetails(item.mediaType, item.id, profileId).catch(() => null);
+    }
+    const point = resumePointFor(item.mediaType, history, details?.seasons);
+    if (opener instanceof HTMLElement && document.activeElement !== opener) opener.focus({ preventScroll: true });
     handleLaunchPlay({
       item,
-      season: item.mediaType === 'tv' ? 1 : undefined,
-      episode: item.mediaType === 'tv' ? 1 : undefined,
+      details,
+      season: point.season,
+      episode: point.episode,
+      episodeName: point.episodeName,
+      resumeSeconds: point.resumeSeconds,
     });
   };
 

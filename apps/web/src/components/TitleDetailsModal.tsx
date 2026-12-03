@@ -10,6 +10,7 @@ import type {
   WatchHistoryItem,
 } from '@arrflix/shared';
 import { useModalDialog } from '../hooks/useModalDialog';
+import { resumePointFor, resumePosition } from '../lib/resume';
 import { api, ApiError } from '../lib/api';
 import {
   formatTmdbScore,
@@ -52,11 +53,6 @@ interface TitleDetailsModalProps {
 type DetailsContentProps = Omit<TitleDetailsModalProps, 'item'> & { item: MediaItem };
 type RequestState<T> = { data: T } | { error: true } | { restricted: string } | null;
 
-function resumePosition(saved: WatchHistoryItem | undefined): number {
-  if (!saved || saved.progressSeconds <= 10) return 0;
-  if (saved.durationSeconds > 0 && saved.progressSeconds >= saved.durationSeconds - 10) return 0;
-  return saved.progressSeconds;
-}
 
 function DetailsNotice({ message, retry }: { message: string; retry?: () => void }) {
   return (
@@ -147,9 +143,10 @@ function TitleDetailsContent({
   const historyMap = useMemo(() => new Map(history?.map((entry) =>
     [entry.mediaType === 'tv' ? String(entry.season) + ':' + String(entry.episode) : 'movie', entry],
   )), [history]);
-  const latest = history?.reduce<WatchHistoryItem | undefined>((previous, entry) =>
-    !previous || entry.updatedAt > previous.updatedAt ? entry : previous, undefined);
   const seasons = details?.mediaType === 'tv' ? details.seasons : undefined;
+  // Where Play resumes: the last episode watched, or the one after it if it was finished.
+  const resumePoint = history ? resumePointFor(item.mediaType, history, seasons) : null;
+  const latest = resumePoint?.season != null ? { season: resumePoint.season, episode: resumePoint.episode } : undefined;
   const defaultSeason = seasons?.find((season) => season.seasonNumber === latest?.season)
     ?? seasons?.find((season) => season.seasonNumber > 0) ?? seasons?.[0];
   const selectedSeason = seasonChoice ?? defaultSeason?.seasonNumber;
