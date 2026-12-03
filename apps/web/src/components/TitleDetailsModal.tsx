@@ -461,7 +461,8 @@ function TitleDetailsContent({
                     <li key={ep.id}>
                       <button
                         type="button"
-                        disabled={!historyRequest}
+                        disabled={!historyRequest || Boolean(upcomingReleaseLabel(ep.airDate))}
+                        title={upcomingReleaseLabel(ep.airDate)?.replace('Coming', 'Airs') ?? undefined}
                         onClick={() => onPlay(episodeTarget(ep))}
                         className="group flex w-full items-center gap-3 rounded-md py-3 text-left transition hover:bg-white/5 disabled:opacity-75 sm:gap-4 sm:px-3"
                       >

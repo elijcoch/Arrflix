@@ -1,13 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { PointerEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, ChevronDown, Play, Plus } from 'lucide-react';
+import { CalendarClock, Check, ChevronDown, Play, Plus } from 'lucide-react';
 import type { MediaDetails, MediaItem } from '@arrflix/shared';
 import { api } from '../lib/api';
 import {
   formatTmdbScore,
   formatYear,
   tmdbBackdropUrl,
+  upcomingReleaseLabel,
   tmdbPosterUrl,
 } from '../lib/tmdbImages';
 import { TrailerFrame } from './TrailerFrame';
@@ -55,6 +56,8 @@ export function MediaCard({
   const trailerKey = details?.videos?.[0]?.key ?? null;
   const score = formatTmdbScore(item.voteAverage);
   const year = formatYear(item.releaseDate);
+  // Not out yet: there's nothing to play, so the card shows the release date and opens the details instead.
+  const upcoming = upcomingReleaseLabel(item.releaseDate);
 
   useLayoutEffect(() => {
     if (previewRef.current) previewRef.current.inert = !hovered;
@@ -175,12 +178,15 @@ export function MediaCard({
         tabIndex={preview ? -1 : undefined}
         onClick={(event) => {
           event.stopPropagation();
-          openTitle(onPlay);
+          openTitle(upcoming ? onMoreInfo : onPlay);
         }}
-        aria-label={`Play ${item.title}`}
+        aria-label={upcoming ? `${item.title}: ${upcoming}` : `Play ${item.title}`}
+        title={upcoming ?? undefined}
         className="card-action icon-btn-primary"
       >
-        <Play className="size-4 translate-x-[1px] fill-black" aria-hidden="true" />
+        {upcoming
+          ? <CalendarClock className="size-4" aria-hidden="true" />
+          : <Play className="size-4 translate-x-[1px] fill-black" aria-hidden="true" />}
       </button>
       <button
         type="button"
@@ -290,7 +296,7 @@ export function MediaCard({
             {(score || year) && (
               <div className="mt-1 flex items-center gap-2 text-[13px] text-[#B3B3B3]">
                 {score && <span className="font-semibold text-[#B9EDC5]">{score}</span>}
-                {year && <span>{year}</span>}
+                {upcoming ? <span className="font-semibold text-white">{upcoming}</span> : year && <span>{year}</span>}
               </div>
             )}
           </div>
