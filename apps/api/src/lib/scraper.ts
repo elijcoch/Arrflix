@@ -1,4 +1,5 @@
 import {
+  hasTheaterCaptureTags,
   hasUnsafeOrNonFeatureTags,
   type MediaType,
   type PlaybackPreferences,
@@ -633,6 +634,18 @@ export async function resolveEpisodeIdentity(query: ScrapeQuery, ctx?: Execution
   };
 }
 
+const RETAIL_SOURCE_LABEL = /\b(web[\s._-]?(?:dl|rip)|web|webdl|bluray|blu[\s._-]?ray|bdrip|brrip|bdremux|remux|amzn|dsnp|hmax|atvp|pcok|hulu|itunes)\b/i;
+
+/**
+ * Before a movie is out, WEB/Blu-ray copies can't exist: such "releases" are fakes, often a disguised
+ * .exe. Theater captures are still allowed (the player warns before playing them).
+ */
+function claimsRetailBeforeRelease(query: ScrapeQuery, candidate: RawCandidateSource): boolean {
+  if (!query.isUnreleased) return false;
+  const label = `${candidate.title} ${candidate.fileName ?? ''}`;
+  return RETAIL_SOURCE_LABEL.test(label) && !hasTheaterCaptureTags(candidate.title, candidate.fileName);
+}
+
 /** A user-configured Stremio addon URL (with or without `/manifest.json`). */
 function addonFromEnv<P extends 'comet' | 'mediafusion'>(provider: P, url?: string): Array<{ provider: P; baseUrl: string }> {
   const base = url?.trim().replace(/\/manifest\.json$/i, '').replace(/\/+$/, '');
@@ -815,6 +828,7 @@ export async function discoverSourceCandidates(
       }
       : null;
   const isPlayableCandidate = (candidate: RawCandidateSource) =>
+    !claimsRetailBeforeRelease(query, candidate) &&
     !namesOtherArc(candidate, identity.otherArcPhrases) &&
     !(episodeRules && episodeLabelConflicts(candidate.fileName || candidate.title, episodeRules)) &&
     !hasUnsafeOrNonFeatureTags(candidate.title, candidate.fileName, candidate.magnetOrLink) &&

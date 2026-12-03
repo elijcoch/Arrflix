@@ -239,7 +239,16 @@ streamRoutes.post('/stream/resolve', async (c) => {
         return files && files.length > 0 && !selectBestVideoFile(files, body.season, body.episode, fileMatch);
       })
       .map((s) => s.id));
-    if (unplayable.size > 0 && unplayable.size < ranked.length) playable = ranked.filter((s) => !unplayable.has(s.id));
+    playable = ranked.filter((s) => !unplayable.has(s.id));
+  }
+  // Every release found is a pack without this video, a trailer, or bait such as a disguised .exe.
+  if (playable.length === 0) {
+    return c.json({
+      error: isUnreleased
+        ? `${title ?? 'This title'} comes out ${formatReleaseDate(details?.releaseDate)}. Only fake or incomplete releases exist so far.`
+        : 'Only fake or incomplete releases were found for this title.',
+      code: 'NO_SOURCES_FOUND',
+    }, 404);
   }
 
   const preferred = body.preferredSourceId ? playable.find((s) => s.id === body.preferredSourceId) : undefined;

@@ -144,4 +144,38 @@ describe('unplayable releases', () => {
     expect(res.status).toBe(502);
     expect(deleted).toEqual([{ torrent_id: 77, operation: 'delete' }]);
   });
+
+  it('never adds a release when every cached match is bait or has no video', async () => {
+    const created: string[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = new URL(String(input instanceof Request ? input.url : input));
+      if (url.hostname === 'api.themoviedb.org') {
+        return Response.json({
+          id: 4545, title: 'Bait Test', original_title: 'Bait Test', release_date: '2004-01-01', original_language: 'en',
+          genres: [], runtime: 150, imdb_id: 'tt4545454', external_ids: { imdb_id: 'tt4545454' }, credits: { cast: [] },
+          videos: { results: [] }, recommendations: { results: [] }, release_dates: { results: [] }, alternative_titles: { titles: [] },
+        });
+      }
+      if (url.hostname === 'torrentio.strem.fun') {
+        return Response.json({ streams: [
+          { name: 'Torrentio\n1080p', title: 'Bait Test (2004) 1080p AMZN WEB-DL DDP5 1 H 264-FLUX\n👤 3 💾 1.3 GB', infoHash: ZIP },
+        ] });
+      }
+      if (url.pathname.endsWith('/torrents/checkcached')) {
+        return url.searchParams.get('list_files') === 'true'
+          ? Response.json({ success: true, data: { [ZIP]: { files: [{ name: 'Bait Test (2004)/Bait Test (2004) 1080p AMZN WEB-DL DDP5 1 H 264-FLUX.exe', size: 1.3e9 }] } } })
+          : Response.json({ success: true, data: { [ZIP]: {} } });
+      }
+      if (url.pathname.endsWith('/torrents/createtorrent')) { created.push('create'); return Response.json({ success: true, data: { torrent_id: 1 } }); }
+      if (url.pathname.endsWith('/torrents/mylist')) return Response.json({ success: true, data: [] });
+      if (url.pathname.endsWith('/usenet/checkcached')) return Response.json({ success: true, data: {} });
+      return Response.json({ streams: [] });
+    });
+
+    const res = await app.fetch(new Request('http://localhost/api/stream/resolve', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tmdbId: 4545, mediaType: 'movie' }),
+    }), env as unknown as AppBindings);
+    expect(res.status).toBe(404);
+    expect(created).toHaveLength(0);
+  });
 });
