@@ -2082,6 +2082,33 @@ export function VideoPlayer({
                     </div>
                   )}
 
+                  {audioOptions.length === 0 && playbackUrl && (
+                    <div className="mb-4">
+                      <p className="mb-2 text-xs font-bold uppercase tracking-wider text-[#B3B3B3]">
+                        Audio Track
+                      </p>
+                      <div className="space-y-1">
+                        <div className="player-option" aria-current="true">
+                          <span className="truncate">File default</span>
+                          <Check className="h-3.5 w-3.5 text-[#E50914]" aria-hidden="true" />
+                        </div>
+                        {playbackFormat === 'direct' && selectedSource && selectedSource.sourceType !== 'library' && (
+                          <button
+                            type="button"
+                            onClick={() => resolveStream(
+                              selectedSource.id,
+                              undefined,
+                              videoRef.current?.currentTime ?? lastPosition.current,
+                            )}
+                            className="player-option text-[#B3B3B3]"
+                          >
+                            <span className="truncate">Load other audio tracks</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
                   <div>
                     <p className="mb-2 text-xs font-bold uppercase tracking-wider text-[#B3B3B3]">
                       Subtitles

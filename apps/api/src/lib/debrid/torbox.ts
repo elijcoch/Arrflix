@@ -22,6 +22,9 @@ import {
   type DebridProvider,
 } from './types';
 
+/** TorBox createstream probes the file before answering; give it more room than ordinary API calls. */
+const CREATESTREAM_TIMEOUT_MS = 20_000;
+
 interface TorBoxEnvelope<T> {
   success: boolean;
   error?: string | null;
@@ -342,9 +345,22 @@ export class TorBoxProvider implements DebridProvider {
     url.searchParams.set('type', params.kind);
     url.searchParams.set('scrobbling_enabled', 'false');
     if (params.audioIndex !== undefined) url.searchParams.set('chosen_audio_index', String(params.audioIndex));
-    const res = await fetch(url.toString(), { headers: this.headers(), signal: AbortSignal.timeout(DEBRID_REQUEST_TIMEOUT_MS) });
+    // createstream probes the file (audio/subtitle tracks) before answering, which can take well over
+    // the usual request timeout on large packs; timing out here silently drops audio switching.
+    const res = await fetch(url.toString(), { headers: this.headers(), signal: AbortSignal.timeout(CREATESTREAM_TIMEOUT_MS) });
     if (!res.ok) return null;
     return (await res.json()) as TorBoxEnvelope<TorBoxStreamData>;
+  }
+
+  /** createstream with one retry, so a single slow probe does not demote playback to a direct link without audio choices. */
+  private async createStreamWithRetry(params: { itemId: string; fileId: string; kind: DebridKind; audioIndex?: number }) {
+    try {
+      const first = await this.createStream(params);
+      if (first?.success) return first;
+    } catch (err) {
+      console.warn(JSON.stringify({ message: 'torbox createstream attempt failed; retrying', error: err instanceof Error ? err.message : String(err) }));
+    }
+    return this.createStream(params);
   }
 
   /**
@@ -356,7 +372,7 @@ export class TorBoxProvider implements DebridProvider {
     const isFeatureFilm = !options.isTv && (options.runtimeMinutes == null || options.runtimeMinutes >= 45);
     const preferred = options.preferredAudioLanguages?.length ? options.preferredAudioLanguages : ['en'];
     try {
-      let created = await this.createStream({ itemId: item.id, fileId, kind: item.kind, audioIndex: options.preferredAudioIndex });
+      let created = await this.createStreamWithRetry({ itemId: item.id, fileId, kind: item.kind, audioIndex: options.preferredAudioIndex });
       validateStreamVideo(created?.data, isFeatureFilm);
       const audioTracks = mapAudioTracks(created?.data?.metadata?.audios);
       let selectedAudioIndex = created?.data?.audio_index ?? options.preferredAudioIndex ?? 0;
@@ -364,7 +380,8 @@ export class TorBoxProvider implements DebridProvider {
       if (options.preferredAudioIndex === undefined && created?.success && audioTracks.length > 1) {
         const target = pickPreferredAudioArrayIndex(audioTracks, preferred);
         if (target !== selectedAudioIndex) {
-          const switched = await this.createStream({ itemId: item.id, fileId, kind: item.kind, audioIndex: target });
+          // A failed switch keeps the stream we already have (and its track list) instead of falling back to direct.
+          const switched = await this.createStream({ itemId: item.id, fileId, kind: item.kind, audioIndex: target }).catch(() => null);
           if (switched?.success) {
             validateStreamVideo(switched.data, isFeatureFilm);
             created = switched;
