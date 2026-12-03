@@ -51,10 +51,23 @@ export function setProfileUnlock(profileId: string, token: string | null) {
   profileUnlock = token ? { profileId, token } : null;
 }
 
+/** Fired with the profile id when that profile's PIN unlock has run out and the PIN must be entered again. */
+export const PROFILE_RELOCK_EVENT = 'arrflix:profile-relock';
+
+/** Unlock tokens are `<expiry seconds>.<signature>`; treat one as spent a little before the server does. */
+export function profileUnlockExpiresAt(token: string): number {
+  const seconds = Number(token.split('.')[0]);
+  return Number.isFinite(seconds) ? seconds * 1000 - 30_000 : 0;
+}
+
 function requestProfileJson<T>(profileId: string, path: string, init: RequestInit = {}) {
   const headers = new Headers(init.headers);
   headers.set('X-Profile-Id', profileId);
   if (profileUnlock?.profileId === profileId) {
+    if (profileUnlockExpiresAt(profileUnlock.token) <= Date.now()) {
+      window.dispatchEvent(new CustomEvent(PROFILE_RELOCK_EVENT, { detail: profileId }));
+      return Promise.reject(new ApiError(403, 'Enter your profile PIN again to continue.', 'PROFILE_PIN_REQUIRED'));
+    }
     headers.set('X-Profile-Unlock', profileUnlock.token);
   }
   return requestJson<T>(path, { ...init, headers });

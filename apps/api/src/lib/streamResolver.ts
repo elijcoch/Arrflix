@@ -63,6 +63,11 @@ function queuedKey(provider: string, kind: DebridKind, id: string) {
   return `dl:queue:${provider}:${kind}:${id}`;
 }
 
+/** A ready item whose file list is still empty hasn't been indexed yet; it isn't proof the release is unplayable. */
+function filesPending(item: DebridItem) {
+  return Array.isArray(item.files) && item.files.length === 0;
+}
+
 function pickFileId(item: DebridItem, season: number | undefined, episode: number | undefined, context: DownloadResolveContext, fallback?: number | null) {
   const files = item.files ?? [];
   const chosen = selectBestVideoFile(files, season, episode, {
@@ -134,7 +139,13 @@ export async function resolveOrQueueSource(
 
   await markActiveWatchHash(env.CACHE, existing.hash || source.infoHash);
 
-  if (!existing.ready) {
+  // Right after a release is added, TorBox can report it ready before listing its files.
+  for (let retry = 0; retry < 3 && existing.ready && filesPending(existing); retry += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 750));
+    existing = (await provider.getById(kind, existing.id, { hash: existing.hash || context.hash }).catch(() => null)) ?? existing;
+  }
+
+  if (!existing.ready || filesPending(existing)) {
     context.hash = existing.hash || context.hash;
     await setEdgeCache(contextKey(provider.id, kind, existing.id, options.season, options.episode), context, DOWNLOAD_CONTEXT_TTL_SECONDS, options.ctx);
     return {
@@ -195,7 +206,7 @@ export async function getDownloadProgressAndMaybeResolve(
     playbackFormat: null,
     fileId: null,
   };
-  if (!item.ready) return status;
+  if (!item.ready || filesPending(item)) return status;
 
   try {
     const fileId = pickFileId(item, options.season, options.episode, context);

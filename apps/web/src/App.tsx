@@ -20,7 +20,7 @@ import { SignInGate } from './components/SignInGate';
 import { ProfilePinDialog } from './components/ProfilePinDialog';
 import { OpeningIntro, ProfileTransition } from './components/SplashScreens';
 import { TitleDetailsModal, type PlayLaunchTarget } from './components/TitleDetailsModal';
-import { api, ApiError, setProfileUnlock } from './lib/api';
+import { api, ApiError, PROFILE_RELOCK_EVENT, profileUnlockExpiresAt, setProfileUnlock } from './lib/api';
 
 const AdminDashboard = lazy(() =>
   import('./components/AdminDashboard').then((m) => ({ default: m.AdminDashboard })),
@@ -93,6 +93,9 @@ export function App() {
   const currentProfileId = useRef<string | null>(null);
   const [transitioningProfile, setTransitioningProfile] = useState<{ profile: Profile; unlockToken: string | null } | null>(null);
   const [lockedProfile, setLockedProfile] = useState<Profile | null>(null);
+  // Set when the active profile's PIN unlock ran out: re-entering the PIN resumes in place.
+  const [relockedProfile, setRelockedProfile] = useState<Profile | null>(null);
+  const [unlockExpiresAt, setUnlockExpiresAt] = useState<number | null>(null);
   const [playbackSettingsOpen, setPlaybackSettingsOpen] = useState(false);
   const [linkDeviceOpen, setLinkDeviceOpen] = useState(false);
   const [manageProfilesOnOpen, setManageProfilesOnOpen] = useState(false);
@@ -429,12 +432,28 @@ export function App() {
     beginProfileTransition(profile);
   };
 
+  // Ask for the PIN again when the active profile's unlock runs out, instead of failing every request.
+  useEffect(() => {
+    if (!activeProfile?.has_pin) return;
+    const relock = () => setRelockedProfile(activeProfile);
+    const onRelock = (event: Event) => {
+      if ((event as CustomEvent<string>).detail === activeProfile.id) relock();
+    };
+    window.addEventListener(PROFILE_RELOCK_EVENT, onRelock);
+    const timer = unlockExpiresAt !== null ? window.setTimeout(relock, Math.max(0, unlockExpiresAt - Date.now())) : null;
+    return () => {
+      window.removeEventListener(PROFILE_RELOCK_EVENT, onRelock);
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, [activeProfile, unlockExpiresAt]);
+
   const completeProfileTransition = useCallback(() => {
     if (!transitioningProfile) return;
     const { profile, unlockToken } = transitioningProfile;
     window.sessionStorage.setItem(ACTIVE_PROFILE_KEY, profile.id);
     currentProfileId.current = profile.id;
     setProfileUnlock(profile.id, unlockToken);
+    setUnlockExpiresAt(unlockToken ? profileUnlockExpiresAt(unlockToken) : null);
     navFocusPending.current = true;
     setActiveProfile(profile);
     setTransitioningProfile(null);
@@ -535,6 +554,26 @@ export function App() {
       />
     );
   }
+
+  const relockDialog = relockedProfile && relockedProfile.id === activeProfile?.id && (
+    <ProfilePinDialog
+      key={`relock-${relockedProfile.id}`}
+      profile={relockedProfile}
+      onClose={() => {
+        setRelockedProfile(null);
+        setProfileUnlock(relockedProfile.id, null);
+        currentProfileId.current = null;
+        window.sessionStorage.removeItem(ACTIVE_PROFILE_KEY);
+        setPlayerTarget(null);
+        setActiveProfile(null);
+      }}
+      onVerified={(unlockToken) => {
+        setProfileUnlock(relockedProfile.id, unlockToken);
+        setUnlockExpiresAt(unlockToken ? profileUnlockExpiresAt(unlockToken) : null);
+        setRelockedProfile(null);
+      }}
+    />
+  );
 
   const pinDialog = lockedProfile && (
     <ProfilePinDialog
@@ -796,6 +835,7 @@ export function App() {
         features={session.features}
       />
       {pinDialog}
+      {relockDialog}
 
       {playerTarget && (
         <Suspense

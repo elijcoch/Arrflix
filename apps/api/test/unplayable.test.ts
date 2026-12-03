@@ -66,4 +66,43 @@ describe('unplayable releases', () => {
     expect(body.alternatives.some((s) => s.infoHash === ZIP)).toBe(false);
     expect(created).toHaveLength(0);
   });
+
+  it('waits for TorBox to list files of a just-added release instead of rejecting it', async () => {
+    let listCalls = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = new URL(String(input instanceof Request ? input.url : input));
+      if (url.hostname === 'api.themoviedb.org') {
+        return Response.json({
+          id: 4343, title: 'Fresh Test', original_title: 'Fresh Test', release_date: '2002-01-01', original_language: 'en',
+          genres: [], runtime: 100, imdb_id: 'tt4343434', external_ids: { imdb_id: 'tt4343434' }, credits: { cast: [] },
+          videos: { results: [] }, recommendations: { results: [] }, release_dates: { results: [] }, alternative_titles: { titles: [] },
+        });
+      }
+      if (url.hostname === 'torrentio.strem.fun') {
+        return Response.json({ streams: [
+          { name: 'Torrentio\n1080p', title: 'Fresh.Test.2002.1080p.WEB.x264-Group.mkv\n👤 20 💾 3 GB', infoHash: GOOD, behaviorHints: { filename: 'Fresh.Test.2002.1080p.WEB.x264-Group.mkv', videoSize: 3e9 } },
+        ] });
+      }
+      if (url.pathname.endsWith('/torrents/checkcached')) return Response.json({ success: true, data: { [GOOD]: {} } });
+      if (url.pathname.endsWith('/torrents/mylist')) {
+        listCalls += 1;
+        const files = listCalls === 1 ? [] : [{ id: 3, name: 'Fresh.Test.2002.1080p.WEB.x264-Group.mkv', size: 3e9 }];
+        const item = { id: 56, hash: GOOD, name: 'Fresh Test', size: 3e9, progress: 1, download_finished: true, download_present: true, files };
+        return Response.json({ success: true, data: url.searchParams.has('id') ? item : [item] });
+      }
+      if (url.pathname.endsWith('/stream/createstream')) {
+        return Response.json({ success: true, data: { hls_url: 'https://cdn.example.test/fresh.m3u8', metadata: { video: { duration: '6000' } } } });
+      }
+      if (url.pathname.endsWith('/usenet/checkcached')) return Response.json({ success: true, data: {} });
+      return Response.json({ streams: [] });
+    });
+
+    const res = await app.fetch(new Request('http://localhost/api/stream/resolve', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tmdbId: 4343, mediaType: 'movie' }),
+    }), env as unknown as AppBindings);
+    expect(res.status).toBe(200);
+    const body = await res.json<StreamResolveReadyResponse>();
+    expect(body.status).toBe('ready');
+    expect(body.fileId).toBe('3');
+  });
 });
