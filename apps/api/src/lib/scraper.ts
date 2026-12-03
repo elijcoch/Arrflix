@@ -37,6 +37,7 @@ import {
 } from './ranker';
 
 const SCRAPER_CACHE_TTL_SECONDS = 1200; // 20 minutes
+const THIN_RESULT_CACHE_TTL_SECONDS = 90;
 const SCRAPER_TIMEOUT_MS = 4500;
 const MAX_CHECKCACHED_HASHES = 100;
 /** Stremio addons list best quality first; keep enough rows that 1080p/720p options survive a long 4K list. */
@@ -434,6 +435,11 @@ async function queryTorBoxSearch(
   return combined;
 }
 
+/** Counts ID-based addon lookups that failed, so a thin result isn't cached for long. */
+interface AddonHealth {
+  failed(): void;
+}
+
 async function queryPublicStremioAddon(
   provider: 'torrentio' | 'comet' | 'mediafusion' | 'stremthru',
   baseUrl: string,
@@ -441,6 +447,7 @@ async function queryPublicStremioAddon(
   mediaType: MediaType,
   season?: number,
   episode?: number,
+  health?: AddonHealth,
 ): Promise<RawCandidateSource[]> {
   const cleanBase = baseUrl.replace(/\/+$/, '');
   const isAlreadyEpisodeId = streamId.startsWith('kitsu:') || streamId.includes(':');
@@ -451,11 +458,20 @@ async function queryPublicStremioAddon(
       : `movie/${streamId}.json`;
 
   try {
-    const res = await fetch(`${cleanBase}/stream/${streamTarget}`, {
+    const request = () => fetch(`${cleanBase}/stream/${streamTarget}`, {
       headers: { Accept: 'application/json', 'User-Agent': 'Arrflix/1.0' },
       signal: AbortSignal.timeout(SCRAPER_TIMEOUT_MS),
     });
-    if (!res.ok) return [];
+    let res = await request();
+    // Public addons rate-limit busy Cloudflare IPs now and then; one quick retry usually gets through.
+    if (res.status === 429 || res.status >= 500) {
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      res = await request();
+    }
+    if (!res.ok) {
+      health?.failed();
+      return [];
+    }
 
     const payload = (await res.json()) as { streams?: StremioRawStream[] };
     const rawStreams = (payload.streams ?? []).slice(0, MAX_ADDON_STREAMS);
@@ -496,6 +512,7 @@ async function queryPublicStremioAddon(
       })
       .filter((x): x is RawCandidateSource => x !== null);
   } catch {
+    health?.failed();
     return [];
   }
 }
@@ -725,6 +742,8 @@ export async function discoverSourceCandidates(
     ...addonFromEnv('mediafusion', env.MEDIAFUSION_URL),
   ];
 
+  let addonFailures = 0;
+  const health: AddonHealth = { failed: () => { addonFailures += 1; } };
   const scraperTasks: Array<Promise<RawCandidateSource[]>> = [
     queryTorBoxSearch(env, query, searchTitles),
   ];
@@ -739,6 +758,7 @@ export async function discoverSourceCandidates(
           query.mediaType,
           query.season,
           query.episode,
+          health,
         ),
       );
     }
@@ -753,12 +773,18 @@ export async function discoverSourceCandidates(
         env.TORRENTIO_BASE_URL || 'https://torrentio.strem.fun',
         kitsuStreamId,
         query.mediaType,
+        undefined,
+        undefined,
+        health,
       ),
       queryPublicStremioAddon(
         'stremthru',
         `https://stremthru.elfhosted.com/stremio/torz/${STREMTHRU_P2P_CONFIG}`,
         kitsuStreamId,
         query.mediaType,
+        undefined,
+        undefined,
+        health,
       ),
     );
   }
@@ -902,7 +928,9 @@ export async function discoverSourceCandidates(
   });
 
   if (enriched.length > 0) {
-    await setEdgeCache(cacheKey, enriched, SCRAPER_CACHE_TTL_SECONDS, ctx);
+    // When the main addons failed or little was found, retry soon instead of serving it for 20 minutes.
+    const thin = addonFailures > 0 || enriched.length < 3;
+    await setEdgeCache(cacheKey, enriched, thin ? THIN_RESULT_CACHE_TTL_SECONDS : SCRAPER_CACHE_TTL_SECONDS, ctx);
   }
 
   return enriched;
