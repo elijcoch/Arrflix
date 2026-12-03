@@ -48,6 +48,8 @@ export interface CleanupResult {
  * Remove downloads older than the TTL (and, unless `forceExpiredOnly`, stalled ones with no
  * seeds). Anything marked as being watched (`watching:<hash>` in KV) is always kept.
  */
+const STALL_GRACE_MS = 2 * 60 * 60 * 1000;
+
 export async function runDebridCleanup(
   env: AppBindings,
   options: { forceExpiredOnly?: boolean; maxAgeHours?: number } = {},
@@ -72,7 +74,10 @@ export async function runDebridCleanup(
     }
     const updatedMs = Date.parse(item.updatedAt || item.createdAt);
     const isExpired = Number.isFinite(updatedMs) && updatedMs < cutoffMs;
-    const isStalled = !item.active && item.progress < 1 && item.seeds === 0 && !item.cached;
+    // A download with no seeders is only "stalled" once it has had time to start (queued ones are inactive too).
+    const createdMs = Date.parse(item.createdAt);
+    const oldEnoughToJudge = Number.isFinite(createdMs) && createdMs < Date.now() - STALL_GRACE_MS;
+    const isStalled = oldEnoughToJudge && !item.active && item.progress < 1 && item.seeds === 0 && !item.cached;
     if (!(options.forceExpiredOnly ? isExpired : isExpired || isStalled)) continue;
 
     try {

@@ -934,8 +934,19 @@ export function VideoPlayer({
           setDownloadIssue('unavailable');
           return;
         }
-      } catch {
+      } catch (err) {
         if (!active || resolveRequest.current !== request) return;
+        // The download is gone (removed as unplayable or deleted in the debrid account): move on now
+        // instead of showing "Reconnecting" for 30 seconds.
+        if (err instanceof ApiError && err.status === 404) {
+          const message = 'This release was removed from the debrid service before it finished.';
+          const hasAlternative = candidatePoolRef.current.some((entry) =>
+            entry.id !== selectedSourceIdRef.current && !triedSourceIdsRef.current.has(entry.id),
+          );
+          if (hasAlternative) handleSourceFailure(message, undefined, true);
+          else failToErrorScreen(message);
+          return;
+        }
         statusFailureSince ??= Date.now();
         if (Date.now() - statusFailureSince >= DOWNLOAD_STATUS_GRACE_MS) {
           setDownloadIssue('unavailable');
