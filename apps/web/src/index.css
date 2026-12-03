@@ -144,18 +144,18 @@ dialog.title-details-dialog:modal {
   }
 }
 
-.catalog-container,
-.catalog-rail {
-  padding-inline: max(var(--page-gutter), var(--safe-left)) max(var(--page-gutter), var(--safe-right));
-}
-
 .catalog-container {
+  padding-inline: max(var(--page-gutter), var(--safe-left)) max(var(--page-gutter), var(--safe-right));
   max-width: 1600px;
   margin-inline: auto;
 }
 
+/* Rows scroll edge to edge, but their first card lines up with the centered 1600px column on wide screens. */
 .catalog-rail {
-  scroll-padding-inline: max(var(--page-gutter), var(--safe-left)) max(var(--page-gutter), var(--safe-right));
+  --rail-inset-start: max(var(--page-gutter), var(--safe-left), calc((100% - 1600px) / 2 + var(--page-gutter)));
+  --rail-inset-end: max(var(--page-gutter), var(--safe-right), calc((100% - 1600px) / 2 + var(--page-gutter)));
+  padding-inline: var(--rail-inset-start) var(--rail-inset-end);
+  scroll-padding-inline: var(--rail-inset-start) var(--rail-inset-end);
 }
 
 .catalog-shell { padding-bottom: calc(5rem + var(--safe-bottom)); }

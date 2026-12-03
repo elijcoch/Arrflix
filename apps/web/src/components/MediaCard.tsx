@@ -252,7 +252,7 @@ export function MediaCard({
           {quickActions()}
         </div>
       </div>
-      {year && <p aria-hidden="true" className="mt-1.5 text-xs font-medium text-[#B3B3B3]">{year}</p>}
+      {(upcoming || year) && <p aria-hidden="true" className={`mt-1.5 text-xs font-medium ${upcoming ? 'text-white' : 'text-[#B3B3B3]'}`}>{upcoming ?? year}</p>}
 
       {previewMounted && createPortal(
         <div
