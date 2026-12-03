@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, Info, Play, Plus } from 'lucide-react';
+import { CalendarClock, Check, Info, Play, Plus } from 'lucide-react';
 import type { MediaDetails, MediaItem } from '@arrflix/shared';
 import { api } from '../lib/api';
 import {
   formatTmdbScore,
   formatYear,
+  upcomingReleaseLabel,
   tmdbBackdropUrl,
 } from '../lib/tmdbImages';
 import { RibbonBadge } from './BrandMark';
@@ -79,6 +80,7 @@ export function HeroBillboard({
   const backdropUrl = tmdbBackdropUrl(item.backdropPath);
   const score = formatTmdbScore(item.voteAverage);
   const isLongTitle = item.title.length > 26;
+  const upcoming = upcomingReleaseLabel(item.releaseDate);
 
   return (
     <section
@@ -141,17 +143,24 @@ export function HeroBillboard({
           </p>
 
           <div className="mt-4 flex flex-wrap items-center gap-2 sm:mt-6 sm:gap-3">
-            <button
-              type="button"
-              onClick={(event) => {
-                event.currentTarget.focus({ preventScroll: true });
-                onPlay(item);
-              }}
-              className="inline-flex min-h-11 items-center gap-2 rounded-md bg-white px-4 text-sm font-bold text-black shadow-sm transition hover:bg-white/90 active:scale-[0.97] sm:px-7 sm:py-3 sm:text-base"
-            >
-              <Play className="h-5 w-5 fill-black" aria-hidden="true" />
-              Play
-            </button>
+            {upcoming ? (
+              <span className="inline-flex min-h-11 items-center gap-2 rounded-md bg-white/90 px-4 text-sm font-bold text-black shadow-sm sm:px-7 sm:py-3 sm:text-base">
+                <CalendarClock className="h-5 w-5" aria-hidden="true" />
+                {upcoming}
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={(event) => {
+                  event.currentTarget.focus({ preventScroll: true });
+                  onPlay(item);
+                }}
+                className="inline-flex min-h-11 items-center gap-2 rounded-md bg-white px-4 text-sm font-bold text-black shadow-sm transition hover:bg-white/90 active:scale-[0.97] sm:px-7 sm:py-3 sm:text-base"
+              >
+                <Play className="h-5 w-5 fill-black" aria-hidden="true" />
+                Play
+              </button>
+            )}
 
             <button
               type="button"

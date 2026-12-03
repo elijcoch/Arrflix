@@ -1,3 +1,4 @@
+import { upcomingReleaseLabel } from '@arrflix/shared';
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import { useCallback } from 'react';
@@ -45,7 +46,8 @@ export default function HomeScreen() {
               <Text style={text.title} accessibilityRole="header">{hero.title}</Text>
               {hero.overview ? <Text style={text.body} numberOfLines={2}>{hero.overview}</Text> : null}
               <View style={styles.actions}>
-                {hero.mediaType === 'movie' ? <Button label="Play" icon="play" variant="light" onPress={() => router.push(playerHref(hero))} /> : null}
+                {hero.mediaType === 'movie' && !upcomingReleaseLabel(hero.releaseDate) ? <Button label="Play" icon="play" variant="light" onPress={() => router.push(playerHref(hero))} /> : null}
+                {hero.mediaType === 'movie' && upcomingReleaseLabel(hero.releaseDate) ? <Button label={upcomingReleaseLabel(hero.releaseDate)!} icon="calendar" variant="light" disabled onPress={() => {}} /> : null}
                 <Button label={hero.mediaType === 'tv' ? 'View episodes' : 'Details'} icon="information-circle-outline" onPress={() => router.push(titleHref(hero))} />
               </View>
             </View>

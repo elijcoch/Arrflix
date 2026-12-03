@@ -1,3 +1,4 @@
+export { upcomingReleaseLabel } from '@arrflix/shared';
 const TMDB_IMG_BASE = 'https://image.tmdb.org/t/p';
 
 export function tmdbPosterUrl(path: string | null | undefined, size: 'w342' | 'w500' = 'w342'): string | null {

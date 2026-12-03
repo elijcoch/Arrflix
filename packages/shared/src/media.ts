@@ -102,3 +102,17 @@ export interface SearchResponse {
   totalResults: number;
   results: MediaItem[];
 }
+
+/**
+ * "Coming December 16" for a title whose release (movie) or premiere (series) is still ahead, else null.
+ * Nothing can be streamed before then, so the Play button is replaced by this label.
+ */
+export function upcomingReleaseLabel(releaseDate: string | null | undefined, now = new Date()): string | null {
+  const match = releaseDate?.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!match) return null;
+  const release = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  if (release <= today) return null;
+  const sameYear = release.getFullYear() === today.getFullYear();
+  return `Coming ${release.toLocaleDateString(undefined, { month: 'long', day: 'numeric', ...(sameYear ? {} : { year: 'numeric' }) })}`;
+}

@@ -1,4 +1,4 @@
-import type { MediaDetails, MediaType, WatchHistoryItem } from '@arrflix/shared';
+import { upcomingReleaseLabel, type MediaDetails, type MediaType, type WatchHistoryItem } from '@arrflix/shared';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -52,6 +52,8 @@ function TitleDetails({ id, type, target }: { id: number; type: MediaType; targe
   const { title, history } = data;
   const saved = localSaved ?? data.saved;
   const movieResume = canResume(history[0]);
+  // Nothing can stream before release, so show the date instead of Play.
+  const upcoming = upcomingReleaseLabel(title.releaseDate);
 
   async function toggleList() {
     if (busy.current) return;
@@ -85,7 +87,8 @@ function TitleDetails({ id, type, target }: { id: number; type: MediaType; targe
           {title.contentRating ? <Text style={text.body}>{title.contentRating}</Text> : null}
           {title.runtime ? <Text style={text.body}>{title.runtime} min</Text> : null}
         </View>
-        {type === 'movie' ? <Button label={movieResume ? 'Resume' : 'Play'} icon="play" variant="light" onPress={() => router.push(playerHref(title))} /> : null}
+        {type === 'movie' && upcoming ? <Button label={upcoming} icon="calendar" variant="light" disabled onPress={() => {}} /> : null}
+        {type === 'movie' && !upcoming ? <Button label={movieResume ? 'Resume' : 'Play'} icon="play" variant="light" onPress={() => router.push(playerHref(title))} /> : null}
         {type === 'movie' && movieResume ? <Progress value={watchedFraction(history[0])} /> : null}
         <Button label={saved ? 'Remove from My List' : 'Add to My List'} icon={saved ? 'checkmark' : 'add'} disabled={saving} onPress={() => void toggleList()} />
         {saveError || error ? <Text style={text.error} accessibilityRole="alert">{saveError || error}</Text> : null}

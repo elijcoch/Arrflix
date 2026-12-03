@@ -28,6 +28,13 @@ export const streamRoutes = new Hono<AppEnv>();
 
 streamRoutes.use('/stream/*', requireActiveUser);
 
+function formatReleaseDate(date?: string | null): string {
+  const parsed = date && /^\d{4}-\d{2}-\d{2}/.test(date) ? new Date(`${date.slice(0, 10)}T12:00:00Z`) : null;
+  return parsed
+    ? parsed.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
+    : 'soon';
+}
+
 streamRoutes.post('/stream/resolve', async (c) => {
   const user = c.get('user')!;
   const body = await c.req.json<StreamResolveRequest>().catch(() => null);
@@ -199,7 +206,7 @@ streamRoutes.post('/stream/resolve', async (c) => {
     return c.json(
       {
         error: isUnreleased
-          ? 'This title has not been released yet and no playable full streams are available.'
+          ? `${title ?? 'This title'} comes out ${formatReleaseDate(details?.releaseDate)}. Copies usually appear once it reaches theaters or streaming.`
           : `No sources playable with ${provider.label} were found for this title.`,
         code: 'NO_SOURCES_FOUND',
       },

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Check, Download, Library, Play, Plus, X } from 'lucide-react';
+import { CalendarClock, Check, Download, Library, Play, Plus, X } from 'lucide-react';
 import type {
   EpisodeItem,
   LibraryStatus,
@@ -15,6 +15,7 @@ import {
   formatTmdbScore,
   formatRuntime,
   formatYear,
+  upcomingReleaseLabel,
   tmdbBackdropUrl,
   tmdbPosterUrl,
   tmdbProfileUrl,
@@ -215,6 +216,8 @@ function TitleDetailsContent({
     ? { item, details, resumeSeconds: resumePosition(historyMap.get('movie')) }
     : primaryEpisode ? episodeTarget(primaryEpisode) : null;
   const playLabel = target?.resumeSeconds ? 'Resume' : 'Play';
+  // Nothing can stream before release; for series, the first episode's air date decides.
+  const upcoming = upcomingReleaseLabel(item.mediaType === 'tv' ? (primaryEpisode?.airDate ?? details?.releaseDate ?? item.releaseDate) : (details?.releaseDate ?? item.releaseDate));
   const score = formatTmdbScore(details?.voteAverage ?? item.voteAverage);
   const trailerKey = details?.videos?.[0]?.key ?? null;
   const backdropUrl = tmdbBackdropUrl(details?.backdropPath ?? item.backdropPath);
@@ -271,7 +274,13 @@ function TitleDetailsContent({
             </h1>
             {!restrictedMessage && (
               <div className="mt-4 flex flex-wrap items-center gap-3">
-                {(!libraryOnly || library?.inLibrary) && <button
+                {upcoming && (
+                  <span className="inline-flex min-h-11 items-center gap-2 rounded-md bg-white/90 px-6 text-sm font-bold text-black shadow-sm">
+                    <CalendarClock className="h-4 w-4" aria-hidden="true" />
+                    {upcoming}
+                  </span>
+                )}
+                {!upcoming && (!libraryOnly || library?.inLibrary) && <button
                   type="button"
                   disabled={!historyRequest || !target}
                   onClick={() => { if (target) onPlay(target); }}
