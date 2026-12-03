@@ -241,13 +241,14 @@ dialog.title-details-dialog:modal {
 
 .trailer-frame { container-type: size; }
 .trailer-frame iframe {
-  --cover-h: max(100cqh, calc(100cqw * 9 / 16));
-  --trailer-h: max(calc(var(--cover-h) * 1.25), calc(var(--cover-h) + 160px));
+  /* Most trailers are 2.39:1 films letterboxed inside a 16:9 player. Zoom until that picture alone
+     covers the frame, so YouTube's black bars (and its title overlay) fall outside it at any window size. */
+  --trailer-w: calc(max(100cqw, 100cqh * 2.4) * 1.04);
   position: absolute;
   top: 50%;
   left: 50%;
-  height: var(--trailer-h);
-  width: max(100cqw, calc(var(--trailer-h) * 16 / 9));
+  height: calc(var(--trailer-w) * 9 / 16);
+  width: var(--trailer-w);
   transform: translate(-50%, -50%);
   pointer-events: none;
   border: 0;
