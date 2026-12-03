@@ -49,7 +49,9 @@ export function useStream(
         throw new Error('The debrid service returned an unsupported playback URL.');
       }
       if (resolved.origin === api.server) {
-        if (format !== 'hls' || !/^\/api\/stream\/hls\/(?:[^/]+\/playlist|lib\/[^/]+\/master)\.m3u8$/.test(resolved.pathname)) {
+        const relayedHls = format === 'hls' && /^\/api\/stream\/hls\/(?:[^/]+\/playlist|lib\/[^/]+\/master)\.m3u8$/.test(resolved.pathname);
+        const relayedFile = format === 'direct' && /^\/api\/stream\/direct\/[0-9a-f-]{36}$/i.test(resolved.pathname);
+        if (!relayedHls && !relayedFile) {
           throw new Error('The debrid service did not provide a stream for this source.');
         }
         if (!signal.aborted && !await prepareManifest()) {

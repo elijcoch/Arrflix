@@ -415,8 +415,9 @@ export class TorBoxProvider implements DebridProvider {
     if (!dlRes.ok || !dlJson.success || typeof dlJson.data !== 'string' || !dlJson.data.startsWith('http')) {
       throw new Error(dlJson.detail || dlJson.error || `TorBox requestdl failed (${dlRes.status})`);
     }
-    if (dlJson.data.includes(this.apiKey)) throw new Error('Refused to return a URL containing a secret token');
-    return { url: dlJson.data, format: 'direct', audioTracks: [], selectedAudioIndex: 0 };
+    // TorBox download links can carry the API key; relay those through the Worker instead of exposing them.
+    const url = dlJson.data.includes(this.apiKey) ? await storeDirectHandle(this.env.CACHE, dlJson.data) : dlJson.data;
+    return { url, format: 'direct', audioTracks: [], selectedAudioIndex: 0 };
   }
 
   private async listKind(kind: DebridKind): Promise<DebridItem[]> {
@@ -449,6 +450,20 @@ export class TorBoxProvider implements DebridProvider {
     const payload = (await res.json()) as TorBoxEnvelope<unknown>;
     if (!payload.success) throw new Error(payload.detail || payload.error || 'TorBox rejected delete operation');
   }
+}
+
+const DIRECT_HANDLE_TTL_SECONDS = 6 * 60 * 60;
+
+async function storeDirectHandle(cache: KVNamespace, rawUrl: string): Promise<string> {
+  const handle = crypto.randomUUID();
+  await cache.put(`direct:${handle}`, rawUrl, { expirationTtl: DIRECT_HANDLE_TTL_SECONDS });
+  return `/api/stream/direct/${handle}`;
+}
+
+/** The upstream download URL behind a relay handle (it may contain the API key, so it never leaves the Worker). */
+export async function resolveDirectHandle(cache: KVNamespace, handle: string): Promise<string | null> {
+  if (!/^[0-9a-f-]{36}$/i.test(handle)) return null;
+  return cache.get(`direct:${handle}`);
 }
 
 async function storeHlsManifestHandle(cache: KVNamespace, rawHlsUrl: string): Promise<string> {

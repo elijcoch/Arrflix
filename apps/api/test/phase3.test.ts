@@ -189,9 +189,10 @@ describe('Phase 3: TMDB Proxy, Ranker, TorBox Engine, Subtitles & Cron Cleanup',
     const hashCached = 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef';
     const hashUncached = 'cafebabecafebabecafebabecafebabecafebabe';
     let hlsEnabled = true;
+    let keyedDownload = false;
     let uncachedReady = false;
 
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
 
       if (url.startsWith('https://api.themoviedb.org/3/movie/603')) {
@@ -326,7 +327,16 @@ describe('Phase 3: TMDB Proxy, Ranker, TorBox Engine, Subtitles & Cron Cleanup',
       if (url.includes('/v1/api/torrents/requestdl')) {
         return Response.json({
           success: true,
-          data: 'https://cdn-dl.torbox.app/temp/signed-download-id/file.mp4',
+          data: keyedDownload
+            ? 'https://cdn-dl.torbox.app/dl/file.mp4?token=test-torbox-key'
+            : 'https://cdn-dl.torbox.app/temp/signed-download-id/file.mp4',
+        });
+      }
+      if (url.startsWith('https://cdn-dl.torbox.app/dl/file.mp4')) {
+        const range = (input instanceof Request ? input.headers : new Headers(init?.headers)).get('Range');
+        return new Response('0123456789', {
+          status: range ? 206 : 200,
+          headers: { 'Content-Type': 'video/mp4', ...(range ? { 'Content-Range': 'bytes 0-9/100' } : {}) },
         });
       }
 
@@ -376,6 +386,18 @@ describe('Phase 3: TMDB Proxy, Ranker, TorBox Engine, Subtitles & Cron Cleanup',
         'https://cdn-dl.torbox.app/temp/signed-download-id/file.mp4',
       );
       expect(directBody.playbackUrl).not.toContain('test-torbox-key');
+
+      // 2b. A download link carrying the API key is relayed through the Worker, never handed out
+      keyedDownload = true;
+      const keyedRes = await apiRequest('/api/stream/resolve', { method: 'POST', body: JSON.stringify({ tmdbId: 603, mediaType: 'movie' }) });
+      const keyedBody = await keyedRes.json<{ playbackFormat: string; playbackUrl: string }>();
+      expect(keyedBody.playbackFormat).toBe('direct');
+      expect(keyedBody.playbackUrl).toMatch(/^\/api\/stream\/direct\/[0-9a-f-]{36}$/);
+      const relayed = await apiRequest(keyedBody.playbackUrl, { headers: { Range: 'bytes=0-9' } });
+      expect(relayed.status).toBe(206);
+      expect(relayed.headers.get('Content-Range')).toBe('bytes 0-9/100');
+      expect(await relayed.text()).toBe('0123456789');
+      keyedDownload = false;
 
       // 3. Uncached resolution -> downloading status -> polling becomes ready
       hlsEnabled = true;

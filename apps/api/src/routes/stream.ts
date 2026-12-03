@@ -15,7 +15,7 @@ import { InvalidVideoSourceError, tryGetDebridProvider } from '../lib/debrid';
 import { selectBestVideoFile } from '../lib/ranker';
 import { findLibraryMatch, isJellyfinConfigured, libraryPlaybackUrl, libraryStreamSource } from '../lib/library/jellyfin';
 import { activeRequestProvider } from '../lib/library/requests';
-import { fetchAndRewriteHlsManifest } from '../lib/debrid/torbox';
+import { fetchAndRewriteHlsManifest, resolveDirectHandle } from '../lib/debrid/torbox';
 import {
   getDownloadProgressAndMaybeResolve,
   markActiveWatchHash,
@@ -344,6 +344,25 @@ streamRoutes.get('/stream/status/:downloadId', async (c) => {
       code: 'DEBRID_UNAVAILABLE',
     }, 503);
   }
+});
+
+/** Relay a direct download whose real URL carries a secret, passing Range requests through for seeking. */
+streamRoutes.get('/stream/direct/:handle', async (c) => {
+  const upstreamUrl = await resolveDirectHandle(c.env.CACHE, c.req.param('handle'));
+  if (!upstreamUrl) return c.json({ error: 'This stream session expired. Start playback again.', code: 'NOT_FOUND' }, 404);
+  const headers = new Headers();
+  const range = c.req.header('Range');
+  if (range && /^bytes=\d*-\d*$/.test(range)) headers.set('Range', range);
+  const upstream = await fetch(upstreamUrl, { headers, redirect: 'follow' });
+  if (!upstream.ok && upstream.status !== 206) {
+    return c.json({ error: `The debrid service couldn't serve this file (${upstream.status}).`, code: 'DEBRID_UNAVAILABLE' }, 502);
+  }
+  const out = new Headers({ 'Cache-Control': 'no-store', 'Accept-Ranges': 'bytes' });
+  for (const name of ['Content-Type', 'Content-Length', 'Content-Range', 'Last-Modified', 'ETag']) {
+    const value = upstream.headers.get(name);
+    if (value) out.set(name, value);
+  }
+  return new Response(upstream.body, { status: upstream.status, headers: out });
 });
 
 streamRoutes.get('/stream/hls/:manifestId/playlist.m3u8', async (c) => {
