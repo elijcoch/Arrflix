@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import {
   assessStreamQualityWarning,
+  describeDownloadStage,
   groupTracksByLanguage,
   isSecondaryTrack,
   normalizeTrackLanguage,
@@ -85,7 +86,11 @@ const AUTO_RETRY_WINDOW_MS = 45_000;
 const ATTEMPT_TIMEOUT_MS = 25_000;
 const SEARCH_TIMEOUT_MESSAGE = `Unable to find a playable stream within ${AUTO_RETRY_WINDOW_MS / 1000} seconds.`;
 const RETRY_CYCLE_DELAY_MS = 1_500;
-const DOWNLOAD_POLL_INTERVAL_MS = 3_000;
+// Debrid downloads usually finish in seconds, so poll often enough for the progress bar to move.
+const DOWNLOAD_POLL_INTERVAL_MS = 1_500;
+const FIRST_DOWNLOAD_POLL_MS = 700;
+/** No progress for this long, with nothing coming in, means the release isn't downloading. */
+const DOWNLOAD_STUCK_MS = 45_000;
 const DOWNLOAD_STATUS_GRACE_MS = 30_000;
 
 export function VideoPlayer({
@@ -150,7 +155,7 @@ export function VideoPlayer({
     etaSeconds: number | null;
     downloadState: string;
   } | null>(null);
-  const [downloadIssue, setDownloadIssue] = useState<'reconnecting' | 'unavailable' | null>(null);
+  const [downloadIssue, setDownloadIssue] = useState<'reconnecting' | 'unavailable' | 'stuck' | null>(null);
 
   // Player playback UI state
   const [isPlaying, setIsPlaying] = useState(false);
@@ -873,9 +878,12 @@ export function VideoPlayer({
     let active = true;
     let timer: number;
     let statusFailureSince: number | null = null;
+    let lastProgress = -1;
+    let lastProgressAt = Date.now();
+    let polls = 0;
     const request = resolveRequest.current;
 
-    const schedule = () => { timer = window.setTimeout(poll, DOWNLOAD_POLL_INTERVAL_MS); };
+    const schedule = () => { timer = window.setTimeout(poll, polls === 0 ? FIRST_DOWNLOAD_POLL_MS : DOWNLOAD_POLL_INTERVAL_MS); };
 
     const poll = async () => {
       try {
@@ -886,8 +894,14 @@ export function VideoPlayer({
           target.episode,
         );
         if (!active || resolveRequest.current !== request) return;
+        polls += 1;
         statusFailureSince = null;
-        setDownloadIssue(null);
+        if (status.progress > lastProgress || status.downloadSpeed > 0) {
+          lastProgress = Math.max(lastProgress, status.progress);
+          lastProgressAt = Date.now();
+        }
+        const finishing = status.progress >= 1 || /\b(uploading|completed?|cached|seeding)\b/i.test(status.downloadState);
+        setDownloadIssue(!finishing && Date.now() - lastProgressAt >= DOWNLOAD_STUCK_MS ? 'stuck' : null);
 
         setDownloadMeta({
           downloadId: status.downloadId,
@@ -1407,6 +1421,15 @@ export function VideoPlayer({
     }
     void resolveStream(nextSource.id, undefined, lastPosition.current);
   };
+  // A download nobody is seeding will never finish: move to the next source on its own.
+  const stuckSourceId = downloadIssue === 'stuck' ? selectedSource?.id : undefined;
+  useEffect(() => {
+    if (!stuckSourceId || !alternateSource) return;
+    const timer = window.setTimeout(() => tryAlternateSource(alternateSource), 2_000);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stuckSourceId]);
+
   const retryStream = () => {
     setFailedSourceIds(new Set());
     if (phase === 'error') {
@@ -1419,10 +1442,16 @@ export function VideoPlayer({
     void resolveStream(id ?? selectedSource?.id, audio, lastPosition.current);
   };
   const downloadPercent = Math.round(Math.min(1, Math.max(0, downloadMeta?.progress ?? 0)) * 100);
-  const queued = /queued|pending|searching/i.test(downloadMeta?.downloadState ?? '') || (downloadPercent === 0 && !downloadMeta?.downloadSpeed);
+  const downloadState = downloadMeta?.downloadState ?? '';
   const downloadLabel = downloadIssue === 'unavailable' ? 'Download unavailable'
-    : downloadIssue === 'reconnecting' ? 'Reconnecting to TorBox…'
-    : queued ? 'Waiting for download' : 'Downloading';
+    : downloadIssue === 'reconnecting' ? 'Reconnecting to the debrid service…'
+    : downloadIssue === 'stuck'
+      ? (alternateSource ? 'Nobody is sharing this release right now. Switching to another source…' : 'Nobody is sharing this release right now.')
+    : describeDownloadStage({
+      state: downloadState, progress: downloadMeta?.progress ?? 0, speed: downloadMeta?.downloadSpeed,
+      seeds: downloadMeta?.seeds, isTorrent: downloadMeta?.mediaType === 'torrent',
+    });
+  const downloadedBytes = selectedSource && selectedSource.sizeBytes > 0 ? selectedSource.sizeBytes * Math.min(1, downloadMeta?.progress ?? 0) : 0;
 
   return (
     <div
@@ -1614,7 +1643,15 @@ export function VideoPlayer({
               />
             </div>
 
-            <p className="mt-2 text-left text-xs text-[#B3B3B3]">{downloadPercent}% complete</p>
+            <p className="mt-2 flex justify-between gap-2 text-xs text-[#B3B3B3]">
+              <span>{downloadPercent}% complete</span>
+              {downloadedBytes > 0 && selectedSource && <span>{formatBytes(downloadedBytes)} of {formatBytes(selectedSource.sizeBytes)}</span>}
+            </p>
+            {selectedSource && (
+              <p className="mt-2 truncate text-left text-xs text-[#8C8C8C]" title={selectedSource.title}>
+                {selectedSource.quality !== 'unknown' ? `${selectedSource.quality.toUpperCase()} · ` : ''}{selectedSource.title}
+              </p>
+            )}
 
             <div className={`mt-4 grid gap-2 rounded bg-[#141414] p-3 text-xs ${downloadMeta.mediaType === 'torrent' ? 'grid-cols-3' : 'grid-cols-2'}`}>
               <div>

@@ -92,9 +92,8 @@ describe('Phase 3: TMDB Proxy, Ranker, TorBox Engine, Subtitles & Cron Cleanup',
       { isAnime: false },
     );
 
-    expect(standardRanked[0]?.id).toBe('cached-1080-h264');
-    expect(standardRanked[1]?.id).toBe('cached-4k-hevc');
-    expect(standardRanked[2]?.id).toBe('uncached-1080');
+    // Being cached is only a tiebreaker: a healthy 1080p download beats a cached 4K HEVC release.
+    expect(standardRanked.map((s) => s.id)).toEqual(['cached-1080-h264', 'uncached-1080', 'cached-4k-hevc']);
 
     const animeRanked = rankStreamSources(
       [

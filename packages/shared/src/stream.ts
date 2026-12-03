@@ -253,3 +253,21 @@ export function assessStreamQualityWarning(
 
   return null;
 }
+
+/** What a debrid download is doing right now, in words a viewer understands. */
+export function describeDownloadStage(download: {
+  state: string;
+  progress: number;
+  speed?: number;
+  seeds?: number;
+  isTorrent?: boolean;
+}): string {
+  const state = download.state || '';
+  if (download.progress >= 1 || /\b(uploading|completed?|cached|seeding)\b/i.test(state)) return 'Download finished. Preparing the stream…';
+  if (/meta|checking/i.test(state)) return 'Getting the release details…';
+  if (/queued|pending/i.test(state)) return 'Queued, starting in a moment…';
+  if (!download.speed && download.progress <= 0) {
+    return download.isTorrent && !download.seeds ? 'Looking for people sharing this release…' : 'Starting the download…';
+  }
+  return 'Downloading';
+}

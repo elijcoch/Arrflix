@@ -1,4 +1,4 @@
-import { assessStreamQualityWarning, upcomingReleaseLabel, type EpisodeItem, type MediaDetails, type MediaType, type WatchHistoryItem } from '@arrflix/shared';
+import { assessStreamQualityWarning, describeDownloadStage, upcomingReleaseLabel, type EpisodeItem, type MediaDetails, type MediaType, type WatchHistoryItem } from '@arrflix/shared';
 import { useEvent, useEventListener } from 'expo';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as ScreenOrientation from 'expo-screen-orientation';
@@ -183,7 +183,7 @@ function Playback({ title, entry, episode, close }: {
           <View style={styles.download}>
             <Text style={text.heading} accessibilityRole="header">Preparing your video</Text>
             <Text style={text.body}>
-              {Math.round(stream.downloading.progress * 100)}% · {stream.downloading.state.replace(/_/g, ' ')}
+              {Math.round(stream.downloading.progress * 100)}% · {describeDownloadStage(stream.downloading)}
               {stream.downloading.eta != null && stream.downloading.eta > 0 ? ` · about ${Math.ceil(stream.downloading.eta / 60)} min` : ''}
             </Text>
             <Progress value={stream.downloading.progress} />

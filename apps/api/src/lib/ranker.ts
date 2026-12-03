@@ -281,7 +281,7 @@ export function audioLanguageTier(label: string, options: RankOptions = {}): 0 |
 
 /**
  * Score a candidate release for the viewer's preferences and reliable streaming.
- * Cached on the active debrid service (+100k) dominates, then resolution vs. preference,
+ * Dead torrents sink; otherwise resolution vs. preference,
  * audio language, streamable bitrate, HDR/Dolby Vision compatibility, codecs, and swarm health.
  */
 export function scoreStreamCandidate(
@@ -299,8 +299,10 @@ export function scoreStreamCandidate(
 
   let score = 0;
 
+  // Debrid downloads of healthy torrents finish in moments, so being cached is only a tiebreaker;
+  // a torrent nobody is sharing can't download at all.
   if (candidate.cached) {
-    score += 100_000;
+    score += 400;
   } else if (candidate.sourceType === 'torrent' && candidate.seeders <= 0) {
     score -= 40_000;
   }
@@ -414,10 +416,7 @@ export function rankStreamSources(
       ordered.push(deduped.filter((item) => tierOf(item) === languageTier && isCapture(item) === capture));
     }
   }
-  const playable = ordered.flatMap((group) => [
-    ...group.filter((item) => item.cached),
-    ...group.filter((item) => !item.cached && !isDead(item)),
-  ]);
+  const playable = ordered.flatMap((group) => group.filter((item) => item.cached || !isDead(item)));
   if (playable.length > 0) {
     return playable.slice(0, limit);
   }

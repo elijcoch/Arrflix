@@ -7,7 +7,7 @@ export type EpisodeNumber = { season: number; episode: number };
 type Status = {
   selected?: StreamSource;
   alternatives: StreamSource[];
-  downloading?: { progress: number; state: string; eta?: number | null };
+  downloading?: { progress: number; state: string; eta?: number | null; speed?: number; seeds?: number; isTorrent?: boolean };
   ready?: { uri: string; format: PlaybackFormat };
   error?: string;
 };
@@ -71,8 +71,10 @@ export function useStream(
           return;
         }
         const sources = { selected: selectedSource, alternatives };
-        setStatus({ ...sources, downloading: { progress: result.progress, state: result.downloadState } });
-        pollTimer = setTimeout(() => void poll(), 3500);
+        const isTorrent = result.mediaType === 'torrent';
+        setStatus({ ...sources, downloading: { progress: result.progress, state: result.downloadState, isTorrent } });
+        // Debrid downloads usually take seconds: check often so playback starts as soon as it's ready.
+        pollTimer = setTimeout(() => void poll(), 700);
 
         async function poll() {
           if (signal.aborted || result.status !== 'downloading') return;
@@ -91,9 +93,12 @@ export function useStream(
             failures = 0;
             setStatus({
               ...sources,
-              downloading: { progress: update.progress, state: update.downloadState, eta: update.etaSeconds },
+              downloading: {
+                progress: update.progress, state: update.downloadState, eta: update.etaSeconds,
+                speed: update.downloadSpeed, seeds: update.seeds, isTorrent,
+              },
             });
-            pollTimer = setTimeout(() => void poll(), 4500);
+            pollTimer = setTimeout(() => void poll(), 1500);
           } catch (error) {
             if (signal.aborted) return;
             failures += 1;
