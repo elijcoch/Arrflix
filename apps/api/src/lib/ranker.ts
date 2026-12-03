@@ -379,21 +379,27 @@ export function rankStreamSources(
 
   // Theater captures (CAM/TS/screener) are a last resort: any proper release, even one that still has to
   // download, comes first. The player warns before a capture starts playing.
+  // Releases only in a language the viewer doesn't want (e.g. a Ukrainian dub) are the last resort:
+  // an English theater capture beats a dub the viewer can't follow.
   const isCapture = (item: StreamSource) => hasTheaterCaptureTags(item.title, item.fileName);
   const isDead = (item: StreamSource) => !item.cached && item.sourceType === 'torrent' && item.seeders <= 0;
-  const proper = deduped.filter((item) => !isCapture(item));
-  const captures = deduped.filter(isCapture);
-  const playable = [
-    ...proper.filter((item) => item.cached),
-    ...proper.filter((item) => !item.cached && !isDead(item)),
-    ...captures.filter((item) => item.cached),
-    ...captures.filter((item) => !item.cached && !isDead(item)),
-  ];
+  const prefs = options.preferences ?? DEFAULT_PLAYBACK_PREFERENCES;
+  const wanted = audioLanguagesForTitle(prefs, options.originalLanguage, options.isAnime);
+  const wrongLanguage = (item: StreamSource) => {
+    const langs = parseReleaseLanguages(`${item.title} ${item.fileName ?? ''}`);
+    return !langs.dual && !langs.multi && langs.audio.length > 0 && !langs.audio.some((lang) => wanted.includes(lang));
+  };
+  const tier = (capture: boolean, foreign: boolean) => deduped.filter((item) => isCapture(item) === capture && wrongLanguage(item) === foreign);
+  const ordered = [tier(false, false), tier(true, false), tier(false, true), tier(true, true)];
+  const playable = ordered.flatMap((group) => [
+    ...group.filter((item) => item.cached),
+    ...group.filter((item) => !item.cached && !isDead(item)),
+  ]);
   if (playable.length > 0) {
     return playable.slice(0, limit);
   }
 
-  return [...proper.filter(isDead), ...captures.filter(isDead)].slice(0, Math.min(limit, 5));
+  return ordered.flatMap((group) => group.filter(isDead)).slice(0, Math.min(limit, 5));
 }
 
 const VIDEO_EXT_PATTERN = /\.(mp4|mkv|webm|m4v|mov|avi|ts)$/i;

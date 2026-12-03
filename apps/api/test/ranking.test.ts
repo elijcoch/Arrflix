@@ -132,4 +132,15 @@ describe('preference-aware ranking', () => {
     const japaneseFirst = { ...anime, preferences: { ...DEFAULT_PLAYBACK_PREFERENCES, preferOriginalAudio: true } };
     expect(rankStreamSources(ranked, japaneseFirst)[0]?.title).toContain('Erai-raws');
   });
+
+  it('prefers a capture in the viewer language over a proper release dubbed in another language', () => {
+    const movie = { mediaType: 'movie' as const, runtimeMinutes: 159, originalLanguage: 'en' };
+    const ranked = rankStreamSources([
+      candidate('THE HUNGER GAMES SUNRISE ON THE REAPING (2026) 1080p HC DCPRip AAC5 1 [Ukr Dub]', 9.3, { cached: true }),
+      candidate('The.Hunger.Games.Sunrise.on.the.Reaping.2026.1080p.CAMRip.Dublado.mkv', 4.4, { cached: true }),
+      candidate('The.Hunger.Games.Sunrise.on.the.Reaping.2026.1080p.CAM.x264-DKS.mkv', 7.5, { cached: true }),
+    ], movie);
+    expect(ranked[0]?.title).toContain('DKS');
+    expect(ranked[ranked.length - 1]?.title).toMatch(/Ukr Dub|Dublado/);
+  });
 });
