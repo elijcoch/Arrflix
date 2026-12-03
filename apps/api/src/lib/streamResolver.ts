@@ -27,6 +27,8 @@ interface DownloadResolveContext {
   isTv?: boolean;
   alternateEpisodes?: Array<[number, number]>;
   otherArcPhrases?: string[][];
+  /** Arrflix added this release itself, so it may remove it if it proves unplayable. */
+  addedByArrflix?: boolean;
 }
 
 export interface ResolveOptions {
@@ -110,6 +112,26 @@ export async function resolveOrQueueSource(
   options: ResolveOptions,
   provider: DebridProvider = getDebridProvider(env),
 ): Promise<StreamResolveResponse> {
+  const added: { id?: string } = {};
+  try {
+    return await resolveOrQueueSourceOnce(env, source, alternatives, options, provider, added);
+  } catch (err) {
+    // Don't leave releases Arrflix just added, and that turned out to be unplayable, in the debrid account.
+    if (err instanceof InvalidVideoSourceError && added.id && source.sourceType !== 'library') {
+      await provider.remove(source.sourceType, added.id).catch(() => console.warn('Could not remove an unplayable release.'));
+    }
+    throw err;
+  }
+}
+
+async function resolveOrQueueSourceOnce(
+  env: AppBindings,
+  source: StreamSource,
+  alternatives: StreamSource[],
+  options: ResolveOptions,
+  provider: DebridProvider,
+  added: { id?: string },
+): Promise<StreamResolveResponse> {
   if (source.sourceType === 'library') throw new Error('Library sources are played from the media server, not a debrid service.');
   const kind: DebridKind = source.sourceType;
   const isTv = options.season !== undefined || options.episode !== undefined;
@@ -131,6 +153,8 @@ export async function resolveOrQueueSource(
   let existing = source.infoHash ? await provider.findByHash(kind, source.infoHash) : null;
   if (!existing) {
     const created = await provider.add(source);
+    if (!created.queued) added.id = created.id;
+    context.addedByArrflix = true;
     context.hash = created.hash ?? context.hash;
     context.queued = created.queued;
     if (created.queued && context.hash) {
@@ -243,6 +267,9 @@ export async function getDownloadProgressAndMaybeResolve(
     };
   } catch (err) {
     if (!(err instanceof InvalidVideoSourceError)) throw err;
+    if (context.addedByArrflix) {
+      await provider.remove(kind, item.id).catch(() => console.warn('Could not remove an unplayable release.'));
+    }
     return { ...status, downloadState: 'invalid_source', error: err.message };
   }
 }

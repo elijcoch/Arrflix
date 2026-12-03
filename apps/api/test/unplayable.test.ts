@@ -105,4 +105,43 @@ describe('unplayable releases', () => {
     expect(body.status).toBe('ready');
     expect(body.fileId).toBe('3');
   });
+
+  it('removes a release it just added when it turns out to have no playable file', async () => {
+    const deleted: unknown[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = new URL(String(input instanceof Request ? input.url : input));
+      if (url.hostname === 'api.themoviedb.org') {
+        return Response.json({
+          id: 4444, title: 'Archive Test', original_title: 'Archive Test', release_date: '2003-01-01', original_language: 'en',
+          genres: [], runtime: 100, imdb_id: 'tt4444444', external_ids: { imdb_id: 'tt4444444' }, credits: { cast: [] },
+          videos: { results: [] }, recommendations: { results: [] }, release_dates: { results: [] }, alternative_titles: { titles: [] },
+        });
+      }
+      if (url.hostname === 'torrentio.strem.fun') {
+        return Response.json({ streams: [
+          { name: 'Torrentio\n1080p', title: 'Archive.Test.2003.1080p.WEB.x264-Group.mkv\n👤 20 💾 3 GB', infoHash: ZIP, behaviorHints: { filename: 'Archive.Test.2003.1080p.WEB.x264-Group.mkv', videoSize: 3e9 } },
+        ] });
+      }
+      // Not cached: no file list until it is added.
+      if (url.pathname.endsWith('/torrents/checkcached')) return Response.json({ success: true, data: {} });
+      if (url.pathname.endsWith('/torrents/createtorrent')) return Response.json({ success: true, data: { torrent_id: 77, hash: ZIP } });
+      if (url.pathname.endsWith('/torrents/mylist')) {
+        const item = { id: 77, hash: ZIP, name: 'Archive Test', size: 9e10, progress: 1, download_finished: true, download_present: true,
+          files: [{ id: 0, name: 'Archive Test/Archive Test (Batch).zip', size: 9e10 }] };
+        return Response.json({ success: true, data: url.searchParams.has('id') ? item : [] });
+      }
+      if (url.pathname.endsWith('/torrents/controltorrent')) {
+        deleted.push(JSON.parse(String(init?.body)));
+        return Response.json({ success: true });
+      }
+      if (url.pathname.endsWith('/usenet/checkcached')) return Response.json({ success: true, data: {} });
+      return Response.json({ streams: [] });
+    });
+
+    const res = await app.fetch(new Request('http://localhost/api/stream/resolve', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tmdbId: 4444, mediaType: 'movie' }),
+    }), env as unknown as AppBindings);
+    expect(res.status).toBe(502);
+    expect(deleted).toEqual([{ torrent_id: 77, operation: 'delete' }]);
+  });
 });
