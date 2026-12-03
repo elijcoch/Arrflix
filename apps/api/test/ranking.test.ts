@@ -1,6 +1,6 @@
 import { DEFAULT_PLAYBACK_PREFERENCES, normalizePlaybackPreferences } from '@arrflix/shared';
 import { describe, expect, it } from 'vitest';
-import { detectTitleLanguage, parseReleaseLanguages, rankStreamSources, selectBestVideoFile, type RawCandidateSource } from '../src/lib/ranker';
+import { audioLanguageTier, detectTitleLanguage, parseReleaseLanguages, rankStreamSources, selectBestVideoFile, type RawCandidateSource } from '../src/lib/ranker';
 
 let counter = 0;
 function candidate(title: string, sizeGb: number, extra: Partial<RawCandidateSource> = {}): RawCandidateSource {
@@ -142,5 +142,21 @@ describe('preference-aware ranking', () => {
     ], movie);
     expect(ranked[0]?.title).toContain('DKS');
     expect(ranked[ranked.length - 1]?.title).toMatch(/Ukr Dub|Dublado/);
+  });
+
+  it('ranks by preferred audio language first, then quality within it', () => {
+    const anime = { mediaType: 'tv' as const, isAnime: true, originalLanguage: 'ja', runtimeMinutes: 24 };
+    const ranked = rankStreamSources([
+      candidate('One.Piece.S001E045.1080p.NF.WEB-DL.DDP2.0.x264-KQRM.mkv', 0.6),
+      candidate('[Erai-raws] One Piece - 045 [1080p].mkv', 0.8),
+      candidate('One Piece - 045 - Bounty! [Eng Dub].mp4', 0.1),
+      candidate('[AnimeRG] One Piece - 045 [1080p] [Dual-Audio] [Multi-Sub].mkv', 0.25),
+    ], anime);
+    expect(ranked.slice(0, 2).map((s) => s.title)).toEqual([
+      '[AnimeRG] One Piece - 045 [1080p] [Dual-Audio] [Multi-Sub].mkv',
+      'One Piece - 045 - Bounty! [Eng Dub].mp4',
+    ]);
+    expect(audioLanguageTier('Parasitos.2019.1080P-Dual-Lat.mp4', { originalLanguage: 'ko' })).toBe(2);
+    expect(audioLanguageTier('Gisaengchung (2019) BDRip 1080p [UKR_ENG]', { originalLanguage: 'ko' })).toBe(0);
   });
 });

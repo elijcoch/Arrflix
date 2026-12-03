@@ -558,9 +558,12 @@ describe('Media Availability, Anime Pipeline & Edge Cache Compliance', () => {
       });
 
       expect(results.length).toBe(4);
-      // Cached items (Usenet Dual-Audio + Nyaa SubsPlease) come strictly first
+      // The viewer's language comes first (English via dual audio), cached before uncached within it;
+      // the Japanese-only SubsPlease release follows even though it is cached.
       expect(results[0]?.cached).toBe(true);
-      expect(results[1]?.cached).toBe(true);
+      expect(results[0]?.title).toMatch(/Dual-Audio/);
+      expect(results[1]?.title).toMatch(/Dual-Audio/);
+      expect(results[2]?.provider).toBe('nyaa');
       expect(results.map((r) => r.provider)).toContain('torbox_usenet');
       expect(results.map((r) => r.provider)).toContain('nyaa');
       expect(results.map((r) => r.provider)).toContain('stremthru');

@@ -257,6 +257,29 @@ function audioLanguageScore(langs: ReleaseLanguages, wanted: string[], options: 
 }
 
 /**
+ * 0: the release carries the viewer's preferred audio language; 1: only another language on their
+ * profile (e.g. Japanese-only fansubs for an English-first viewer); 2: none of their languages.
+ * Untagged releases are assumed to carry the original language (Japanese for anime).
+ */
+export function audioLanguageTier(label: string, options: RankOptions = {}): 0 | 1 | 2 {
+  const prefs = options.preferences ?? DEFAULT_PLAYBACK_PREFERENCES;
+  const wanted = audioLanguagesForTitle(prefs, options.originalLanguage, options.isAnime);
+  const primary = wanted[0];
+  const original = (options.originalLanguage || (options.isAnime ? 'ja' : '')).toLowerCase();
+  const langs = parseReleaseLanguages(label);
+  let audio = langs.audio;
+  if (langs.dual && audio.length < 2) {
+    // "Dual audio" anime is Japanese + English; elsewhere it's the original plus the tagged dub
+    // (e.g. "Dual-Lat" is Spanish + original), so English is only assumed for anime.
+    audio = [...new Set([...audio, original, ...(options.isAnime ? ['en'] : [])].filter(Boolean))];
+  }
+  if (audio.length === 0) audio = langs.multi ? [] : original ? [original] : [];
+  if (primary && audio.includes(primary)) return 0;
+  if (audio.length === 0) return langs.multi ? 1 : 0; // unknown language: don't bury it
+  return audio.some((lang) => wanted.includes(lang)) ? 1 : 2;
+}
+
+/**
  * Score a candidate release for the viewer's preferences and reliable streaming.
  * Cached on the active debrid service (+100k) dominates, then resolution vs. preference,
  * audio language, streamable bitrate, HDR/Dolby Vision compatibility, codecs, and swarm health.
@@ -379,18 +402,18 @@ export function rankStreamSources(
 
   // Theater captures (CAM/TS/screener) are a last resort: any proper release, even one that still has to
   // download, comes first. The player warns before a capture starts playing.
-  // Releases only in a language the viewer doesn't want (e.g. a Ukrainian dub) are the last resort:
-  // an English theater capture beats a dub the viewer can't follow.
+  // Audio language outranks everything else: first releases that have the viewer's preferred language,
+  // then other languages on their profile, then the rest. Within each group the best release (already
+  // sorted by score) comes first, and theater captures come after proper releases.
   const isCapture = (item: StreamSource) => hasTheaterCaptureTags(item.title, item.fileName);
   const isDead = (item: StreamSource) => !item.cached && item.sourceType === 'torrent' && item.seeders <= 0;
-  const prefs = options.preferences ?? DEFAULT_PLAYBACK_PREFERENCES;
-  const wanted = audioLanguagesForTitle(prefs, options.originalLanguage, options.isAnime);
-  const wrongLanguage = (item: StreamSource) => {
-    const langs = parseReleaseLanguages(`${item.title} ${item.fileName ?? ''}`);
-    return !langs.dual && !langs.multi && langs.audio.length > 0 && !langs.audio.some((lang) => wanted.includes(lang));
-  };
-  const tier = (capture: boolean, foreign: boolean) => deduped.filter((item) => isCapture(item) === capture && wrongLanguage(item) === foreign);
-  const ordered = [tier(false, false), tier(true, false), tier(false, true), tier(true, true)];
+  const tierOf = (item: StreamSource) => audioLanguageTier(`${item.title} ${item.fileName ?? ''}`, options);
+  const ordered: StreamSource[][] = [];
+  for (const languageTier of [0, 1, 2]) {
+    for (const capture of [false, true]) {
+      ordered.push(deduped.filter((item) => tierOf(item) === languageTier && isCapture(item) === capture));
+    }
+  }
   const playable = ordered.flatMap((group) => [
     ...group.filter((item) => item.cached),
     ...group.filter((item) => !item.cached && !isDead(item)),
