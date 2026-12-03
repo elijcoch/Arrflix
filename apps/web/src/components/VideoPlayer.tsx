@@ -79,8 +79,11 @@ type NativeFullscreenVideo = HTMLVideoElement & {
   webkitDisplayingFullscreen?: boolean;
 };
 
-const AUTO_RETRY_WINDOW_MS = 15_000;
-const ATTEMPT_TIMEOUT_MS = 6_500;
+// The server searches every source, checks file lists and falls back between releases itself, which
+// can take well over 10s for anime; cutting a request short aborts it mid-add on the debrid service.
+const AUTO_RETRY_WINDOW_MS = 45_000;
+const ATTEMPT_TIMEOUT_MS = 25_000;
+const SEARCH_TIMEOUT_MESSAGE = `Unable to find a playable stream within ${AUTO_RETRY_WINDOW_MS / 1000} seconds.`;
 const RETRY_CYCLE_DELAY_MS = 1_500;
 const DOWNLOAD_POLL_INTERVAL_MS = 3_000;
 const DOWNLOAD_STATUS_GRACE_MS = 30_000;
@@ -458,7 +461,7 @@ export function VideoPlayer({
         setFailedSourceIds((prev) => (prev.has(currentId) ? prev : new Set([...prev, currentId])));
       }
 
-      // If an already-playing stream fails later during playback, open a fresh 15s failover window.
+      // If an already-playing stream fails later during playback, open a fresh failover window.
       if (viableFoundRef.current && allowFreshWindow) {
         viableFoundRef.current = false;
         searchStartedAtRef.current = Date.now();
@@ -466,7 +469,7 @@ export function VideoPlayer({
         const session = searchSessionRef.current;
         deadlineTimerRef.current = window.setTimeout(() => {
           if (searchSessionRef.current !== session || viableFoundRef.current) return;
-          failToErrorScreen('Unable to find a playable stream within 15 seconds.');
+          failToErrorScreen(SEARCH_TIMEOUT_MESSAGE);
         }, AUTO_RETRY_WINDOW_MS);
       }
 
@@ -499,7 +502,7 @@ export function VideoPlayer({
         return;
       }
 
-      // If no untried candidates remain yet and time remains inside the 15s window, wait briefly and cycle again.
+      // If no untried candidates remain yet and time remains inside the retry window, wait briefly and cycle again.
       if (candidatePoolRef.current.length === 0 && !defaultAttemptedRef.current) {
         void attemptResolveRef.current(session, undefined, undefined, resumeAt);
         return;
@@ -534,7 +537,7 @@ export function VideoPlayer({
 
       const remaining = AUTO_RETRY_WINDOW_MS - (Date.now() - searchStartedAtRef.current);
       if (remaining <= 150) {
-        failToErrorScreen('Unable to find a playable stream within 15 seconds.');
+        failToErrorScreen(SEARCH_TIMEOUT_MESSAGE);
         return;
       }
 
@@ -709,7 +712,7 @@ export function VideoPlayer({
 
       deadlineTimerRef.current = window.setTimeout(() => {
         if (searchSessionRef.current !== session || viableFoundRef.current) return;
-        failToErrorScreen('Unable to find a playable stream within 15 seconds.');
+        failToErrorScreen(SEARCH_TIMEOUT_MESSAGE);
       }, AUTO_RETRY_WINDOW_MS);
 
       void attemptResolve(session, preferredSourceId, preferredAudioIndex, resumeAt);
