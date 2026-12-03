@@ -68,6 +68,8 @@ export interface DebridProvider {
   findByHash(kind: DebridKind, hash: string): Promise<DebridItem | null>;
   getById(kind: DebridKind, id: string, hint?: DebridLookupHint): Promise<DebridItem | null>;
   getPlayback(item: DebridItem, fileId: string, options: DebridPlaybackOptions): Promise<DebridPlayback>;
+  /** Optional: file lists for cached releases (lowercase hash → files), to skip packs without the wanted video. */
+  cachedFiles?(kind: DebridKind, hashes: string[]): Promise<Map<string, DebridFile[]>>;
   list(): Promise<DebridItem[]>;
   remove(kind: DebridKind, id: string): Promise<void>;
 }

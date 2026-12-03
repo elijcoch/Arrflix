@@ -11,7 +11,8 @@ import { getExecutionContextSafe } from '../lib/edgeCache';
 import { resolveRequestedProfileKidsMode } from '../lib/profilePin';
 import { discoverRankedSources } from '../lib/scraper';
 import { getMediaDetails, getSeasonDetails, KidsRestrictedError } from '../lib/tmdb';
-import { tryGetDebridProvider } from '../lib/debrid';
+import { InvalidVideoSourceError, tryGetDebridProvider } from '../lib/debrid';
+import { selectBestVideoFile } from '../lib/ranker';
 import { findLibraryMatch, isJellyfinConfigured, libraryPlaybackUrl, libraryStreamSource } from '../lib/library/jellyfin';
 import { activeRequestProvider } from '../lib/library/requests';
 import { fetchAndRewriteHlsManifest } from '../lib/debrid/torbox';
@@ -206,46 +207,76 @@ streamRoutes.post('/stream/resolve', async (c) => {
     );
   }
 
-  const selectedSource =
-    (body.preferredSourceId ? ranked.find((s) => s.id === body.preferredSourceId) : undefined) ??
-    ranked[0]!;
-  const alternatives = ranked.filter((s) => s.id !== selectedSource.id);
-  const clientIp = c.req.header('CF-Connecting-IP') || undefined;
+  const fileMatch = {
+    absoluteEpisode: numbering.absoluteEpisode,
+    relativeEpisode: numbering.relativeEpisode,
+    episodeName,
+    title,
+    isAnime: resolvedIsAnime,
+    runtimeMinutes,
+  };
 
-  try {
-    const resolved = await resolveOrQueueSource(c.env, selectedSource, alternatives, {
-      season: body.season,
-      episode: body.episode,
-      relativeEpisode: numbering.relativeEpisode,
-      absoluteEpisode: numbering.absoluteEpisode,
-      episodeName,
-      title,
-      clientIp,
-      preferredAudioIndex: body.preferredAudioIndex,
-      preferredAudioLanguages: audioLanguages,
-      isAnime: resolvedIsAnime,
-      runtimeMinutes,
-      ctx,
-    }, provider);
-    return c.json(resolved);
-  } catch (err) {
-    console.error(
-      JSON.stringify({
+  // Skip cached releases whose file list has no video for this movie/episode (e.g. a .zip batch),
+  // so they are never added to the debrid account or shown as options.
+  let playable = ranked;
+  if (provider.cachedFiles) {
+    const probe = ranked.filter((s) => s.cached && s.infoHash && s.sourceType !== 'library').slice(0, 10);
+    const lists = await provider.cachedFiles('torrent', probe.filter((s) => s.sourceType === 'torrent').map((s) => s.infoHash!));
+    const unplayable = new Set(probe
+      .filter((s) => {
+        const files = lists.get(s.infoHash!.toLowerCase());
+        return files && files.length > 0 && !selectBestVideoFile(files, body.season, body.episode, fileMatch);
+      })
+      .map((s) => s.id));
+    if (unplayable.size > 0 && unplayable.size < ranked.length) playable = ranked.filter((s) => !unplayable.has(s.id));
+  }
+
+  const preferred = body.preferredSourceId ? playable.find((s) => s.id === body.preferredSourceId) : undefined;
+  const attemptOrder = preferred ? [preferred, ...playable.filter((s) => s.id !== preferred.id)] : playable;
+  const clientIp = c.req.header('CF-Connecting-IP') || undefined;
+  const MAX_ATTEMPTS = 3;
+  let lastError: unknown;
+
+  // If a release turns out not to contain a playable file, quietly move on to the next one.
+  for (const [attempt, source] of attemptOrder.slice(0, MAX_ATTEMPTS).entries()) {
+    const alternatives = playable.filter((s) => s.id !== source.id);
+    try {
+      const resolved = await resolveOrQueueSource(c.env, source, alternatives, {
+        season: body.season,
+        episode: body.episode,
+        relativeEpisode: numbering.relativeEpisode,
+        absoluteEpisode: numbering.absoluteEpisode,
+        episodeName,
+        title,
+        clientIp,
+        preferredAudioIndex: body.preferredAudioIndex,
+        preferredAudioLanguages: audioLanguages,
+        isAnime: resolvedIsAnime,
+        runtimeMinutes,
+        ctx,
+      }, provider);
+      return c.json(resolved);
+    } catch (err) {
+      lastError = err;
+      console.error(JSON.stringify({
         message: 'stream resolution failed',
         tmdbId: body.tmdbId,
-        sourceId: selectedSource.id,
+        sourceId: source.id,
+        attempt: attempt + 1,
         error: err instanceof Error ? err.message : String(err),
-      }),
-    );
-    return c.json(
-      {
-        error: err instanceof Error ? err.message : `Failed to resolve stream via ${provider.label}.`,
-        code: 'STREAM_RESOLVE_FAILED',
-        details: { alternatives },
-      },
-      502,
-    );
+      }));
+      if (!(err instanceof InvalidVideoSourceError)) break;
+    }
   }
+
+  return c.json(
+    {
+      error: lastError instanceof Error ? lastError.message : `Failed to resolve stream via ${provider.label}.`,
+      code: 'STREAM_RESOLVE_FAILED',
+      details: { alternatives: playable.slice(1) },
+    },
+    502,
+  );
 });
 
 streamRoutes.get('/stream/status/:downloadId', async (c) => {

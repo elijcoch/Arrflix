@@ -13,6 +13,7 @@ import {
   InvalidVideoSourceError,
   isPlaceholderSecret,
   type DebridAddResult,
+  type DebridFile,
   type DebridItem,
   type DebridKind,
   type DebridLookupHint,
@@ -208,6 +209,27 @@ export class TorBoxProvider implements DebridProvider {
       console.error(JSON.stringify({ message: `torbox ${kind} checkcached failed`, error: err instanceof Error ? err.message : String(err) }));
     }
     return cached;
+  }
+
+  async cachedFiles(kind: DebridKind, hashes: string[]): Promise<Map<string, DebridFile[]>> {
+    const result = new Map<string, DebridFile[]>();
+    const unique = Array.from(new Set(hashes.map((h) => h.toLowerCase()))).slice(0, 20);
+    if (unique.length === 0) return result;
+    const endpoint = kind === 'torrent' ? '/v1/api/torrents/checkcached' : '/v1/api/usenet/checkcached';
+    try {
+      const res = await fetch(`${this.base}${endpoint}?hash=${encodeURIComponent(unique.join(','))}&format=object&list_files=true`, {
+        headers: this.headers(), signal: AbortSignal.timeout(DEBRID_REQUEST_TIMEOUT_MS),
+      });
+      if (!res.ok) return result;
+      const json = (await res.json()) as { success?: boolean; data?: Record<string, { files?: Array<{ name?: string; size?: number }> } | null> };
+      for (const [hash, entry] of Object.entries(json.data ?? {})) {
+        if (!entry?.files) continue;
+        result.set(hash.toLowerCase(), entry.files.map((file, index) => ({ id: String(index), name: file.name ?? '', size: Number(file.size || 0) })));
+      }
+    } catch {
+      // File lists are an optimization; resolution still validates files after adding.
+    }
+    return result;
   }
 
   async add(source: StreamSource): Promise<DebridAddResult> {

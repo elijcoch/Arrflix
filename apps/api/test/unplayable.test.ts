@@ -1,0 +1,69 @@
+import type { StreamResolveReadyResponse } from '@arrflix/shared';
+import { applyD1Migrations } from 'cloudflare:test';
+import { env } from 'cloudflare:workers';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { app } from '../src/index';
+import type { AppBindings } from '../src/types';
+
+const ZIP = 'a1'.repeat(20);
+const GOOD = 'b2'.repeat(20);
+
+describe('unplayable releases', () => {
+  beforeAll(async () => {
+    await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it('skips cached batches without a matching video file and never adds them', async () => {
+    const created: string[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = new URL(String(input instanceof Request ? input.url : input));
+      if (url.hostname === 'api.themoviedb.org') {
+        return Response.json({
+          id: 4242, title: 'Batch Test', original_title: 'Batch Test', release_date: '2001-01-01', original_language: 'en',
+          genres: [], runtime: 100, imdb_id: 'tt4242424', external_ids: { imdb_id: 'tt4242424' }, credits: { cast: [] },
+          videos: { results: [] }, recommendations: { results: [] }, release_dates: { results: [] }, alternative_titles: { titles: [] },
+        });
+      }
+      if (url.hostname === 'torrentio.strem.fun') {
+        return Response.json({ streams: [
+          { name: 'Torrentio\n1080p', title: 'Batch.Test.2001.1080p.BluRay.x264.AAC.English.mp4\n👤 900 💾 4 GB', infoHash: ZIP, behaviorHints: { filename: 'Batch.Test.2001.1080p.BluRay.x264.AAC.English.mp4', videoSize: 4e9 } },
+          { name: 'Torrentio\n1080p', title: 'Batch.Test.2001.1080p.WEB.x264-Group.mkv\n👤 20 💾 3 GB', infoHash: GOOD, behaviorHints: { filename: 'Batch.Test.2001.1080p.WEB.x264-Group.mkv', videoSize: 3e9 } },
+        ] });
+      }
+      if (url.pathname.endsWith('/torrents/checkcached')) {
+        if (url.searchParams.get('list_files') === 'true') {
+          return Response.json({ success: true, data: {
+            [ZIP]: { files: [{ name: 'Batch Test (01-900) (Batch).zip', size: 9e10 }] },
+            [GOOD]: { files: [{ name: 'Batch.Test.2001.1080p.WEB.x264-Group.mkv', size: 3e9 }] },
+          } });
+        }
+        return Response.json({ success: true, data: { [ZIP]: {}, [GOOD]: {} } });
+      }
+      if (url.pathname.endsWith('/torrents/mylist')) {
+        return Response.json({ success: true, data: [{
+          id: 55, hash: GOOD, name: 'Batch Test', size: 3e9, progress: 1, download_finished: true, download_present: true,
+          files: [{ id: 0, name: 'Batch.Test.2001.1080p.WEB.x264-Group.mkv', size: 3e9 }],
+        }] });
+      }
+      if (url.pathname.endsWith('/torrents/createtorrent')) {
+        created.push('create');
+        return Response.json({ success: false, detail: 'should not be called' });
+      }
+      if (url.pathname.endsWith('/stream/createstream')) {
+        return Response.json({ success: true, data: { hls_url: 'https://cdn.example.test/good.m3u8', metadata: { video: { duration: '6000' } } } });
+      }
+      if (url.pathname.endsWith('/usenet/checkcached')) return Response.json({ success: true, data: {} });
+      return Response.json({ streams: [] });
+    });
+
+    const res = await app.fetch(new Request('http://localhost/api/stream/resolve', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tmdbId: 4242, mediaType: 'movie' }),
+    }), env as unknown as AppBindings);
+    expect(res.status).toBe(200);
+    const body = await res.json<StreamResolveReadyResponse>();
+    expect(body.selectedSource.infoHash).toBe(GOOD);
+    expect(body.alternatives.some((s) => s.infoHash === ZIP)).toBe(false);
+    expect(created).toHaveLength(0);
+  });
+});
