@@ -1,6 +1,6 @@
 import { DEFAULT_PLAYBACK_PREFERENCES, normalizePlaybackPreferences } from '@arrflix/shared';
 import { describe, expect, it } from 'vitest';
-import { detectTitleLanguage, parseReleaseLanguages, rankStreamSources, type RawCandidateSource } from '../src/lib/ranker';
+import { detectTitleLanguage, parseReleaseLanguages, rankStreamSources, selectBestVideoFile, type RawCandidateSource } from '../src/lib/ranker';
 
 let counter = 0;
 function candidate(title: string, sizeGb: number, extra: Partial<RawCandidateSource> = {}): RawCandidateSource {
@@ -86,5 +86,14 @@ describe('preference-aware ranking', () => {
     expect(ranked[0]?.title).toContain('Erai-raws');
     expect(rankStreamSources(ranked, { ...anime, preferences: { ...DEFAULT_PLAYBACK_PREFERENCES, audioLanguages: ['it'] } })[0]?.title)
       .toContain('Una Partenza');
+  });
+
+  it('finds episodes in packs that pad the season to three digits', () => {
+    const pack = [43, 44, 45].map((n) => ({
+      id: String(n), size: 1.2e9,
+      name: `One Piece S001/One.Piece.S001E0${n}.Episode.Title.1080p.NF.WEB-DL.DDP2.0.x264-KQRM.mkv`,
+    }));
+    expect(selectBestVideoFile(pack, 1, 44, { absoluteEpisode: 44, relativeEpisode: 44, isAnime: true })?.id).toBe('44');
+    expect(selectBestVideoFile(pack, 2, 44)).toBeNull();
   });
 });

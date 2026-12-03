@@ -670,8 +670,8 @@ export function selectBestVideoFile(
 
     // 1. Explicit SxxExx / XxYY / Season+Episode match across path
     const explicitSeasonPatterns = [
-      new RegExp(`s0?${s}[\\s._-]*e0?${e}(?!\\d)`, 'i'),
-      new RegExp(`\\b0?${s}x0?${e}(?!\\d)`, 'i'),
+      new RegExp(`s0*${s}[\\s._-]*e0*${e}(?!\\d)`, 'i'),
+      new RegExp(`\\b0?${s}x0*${e}(?!\\d)`, 'i'),
       new RegExp(`\\bs${sPad}e${ePad}(?!\\d)`, 'i'),
       new RegExp(`season[\\s._-]*0?${s}.*?(?:episode|ep)[\\s._-]*0?${e}(?!\\d)`, 'i'),
     ];
@@ -685,7 +685,7 @@ export function selectBestVideoFile(
     if (typeof abs === 'number' && Number.isInteger(abs) && abs > 0 && (abs !== episode || options.isAnime)) {
       const a = escapeRegExp(String(abs));
       const absPatterns = [
-        new RegExp(`(?:^|[\\s._\\[(-])(?:s0?1[\\s._-]*)?(?:e|ep|episode)[\\s._-]*0*${a}(?!\\d)`, 'i'),
+        new RegExp(`(?:^|[\\s._\\[(-])(?:s0*1[\\s._-]*)?(?:e|ep|episode)[\\s._-]*0*${a}(?!\\d)`, 'i'),
         new RegExp(`(?:^|[\\s._])-[\\s._]*0*${a}(?:v\\d+)?(?=[\\s._\\[(-]|$)`, 'i'),
         new RegExp(`[\\[\\(]0*${a}(?:v\\d+)?[\\]\\)]`, 'i'),
         new RegExp(`(?:^|[\\s._-])0*${a}(?:v\\d+)?(?=[\\s._\\[(-]|$)`, 'i'),
@@ -707,7 +707,7 @@ export function selectBestVideoFile(
     });
     if (seasonCompatible.length > 0) {
       const relativePatterns = [
-        new RegExp(`(?:^|[\\s._\\[(-])(?:s0?${s}[\\s._-]*)?(?:e|ep|episode)[\\s._-]*0*${r}(?!\\d)`, 'i'),
+        new RegExp(`(?:^|[\\s._\\[(-])(?:s0*${s}[\\s._-]*)?(?:e|ep|episode)[\\s._-]*0*${r}(?!\\d)`, 'i'),
         new RegExp(`(?:^|[\\s._])-[\\s._]*0*${r}(?:v\\d+)?(?=[\\s._\\[(-]|$)`, 'i'),
         new RegExp(`[\\[\\(]0*${r}(?:v\\d+)?[\\]\\)]`, 'i'),
         new RegExp(`(?:^|[\\s._-])0*${r}(?:v\\d+)?(?=[\\s._\\[(-]|$)`, 'i'),
