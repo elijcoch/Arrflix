@@ -16,7 +16,7 @@ describe('coming soon', () => {
     expect(catalog.hero?.id).toBe(2);
     expect(catalog.rows.map((row) => row.id)).toEqual(['trending', 'coming-soon', 'popular']);
     expect(catalog.rows[0]!.items.map((i) => i.id)).toEqual([2]);
-    expect(catalog.rows[1]!.items.map((i) => i.id)).toEqual([1, 6, 4]);
+    expect(catalog.rows[1]!.items.map((i) => i.id)).toEqual([1, 6, 4, 5]); // every unreleased title, most anticipated first
     expect(catalog.rows[2]!.items.map((i) => i.id)).toEqual([3]);
   });
 });

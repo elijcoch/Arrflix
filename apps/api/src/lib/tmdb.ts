@@ -279,8 +279,8 @@ export function isUpcomingItem(item: Pick<MediaItem, 'releaseDate'>, today = tod
 
 async function fetchUpcomingItems(env: AppBindings, tmdbPath: string, mediaType: MediaType, ctx?: ExecutionContext): Promise<MediaItem[]> {
   try {
-    const row = await fetchRow(env, 'upcoming', 'Coming Soon', tmdbPath, mediaType, false, ctx);
-    return row.items.filter((item) => item.posterPath || item.backdropPath);
+    const row = await fetchRow(env, 'upcoming', 'Coming Soon', tmdbPath, mediaType, false, ctx, false);
+    return row.items.filter((item) => item.posterPath);
   } catch {
     return [];
   }
@@ -305,9 +305,9 @@ export function withComingSoon(rows: CatalogRow[], extraUpcoming: MediaItem[][],
   }
   // Most anticipated first; TMDB's upcoming lists are full of tiny releases with no audience yet.
   const soon = [...upcoming.values()]
-    .filter((item) => item.posterPath && (item.popularity ?? 0) >= 3)
+    .filter((item) => item.posterPath)
     .sort((a, b) => (b.popularity ?? 0) - (a.popularity ?? 0))
-    .slice(0, 20);
+    .slice(0, 40);
   const outRows = soon.length > 0
     ? [...released.slice(0, 1), { id: 'coming-soon', title: 'Coming Soon', items: soon }, ...released.slice(1)]
     : released;
@@ -414,6 +414,7 @@ export async function fetchTmdbJson<T>(
   ttlSeconds: number,
   cacheSuffix = '',
   ctx?: ExecutionContext,
+  useCache = true,
 ): Promise<T> {
   const apiKey = env.TMDB_API_KEY?.trim();
   if (!apiKey || apiKey.startsWith('your_')) {
@@ -422,7 +423,7 @@ export async function fetchTmdbJson<T>(
 
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
   const cacheKey = `tmdb:v1:${normalizedPath}${cacheSuffix}`;
-  const cached = await getEdgeCache<T>(cacheKey);
+  const cached = useCache ? await getEdgeCache<T>(cacheKey) : null;
   if (cached) {
     return cached;
   }
@@ -447,7 +448,7 @@ export async function fetchTmdbJson<T>(
   }
 
   const data = (await response.json()) as T;
-  await setEdgeCache(cacheKey, data, ttlSeconds, ctx);
+  if (useCache) await setEdgeCache(cacheKey, data, ttlSeconds, ctx);
   return data;
 }
 
@@ -459,6 +460,7 @@ async function fetchRow(
   forcedMediaType?: MediaType,
   kidsSafe = false,
   ctx?: ExecutionContext,
+  useCache = true,
 ): Promise<CatalogRow> {
   const separator = tmdbPath.includes('?') ? '&' : '?';
   const hasExplicitCertification =
@@ -475,6 +477,7 @@ async function fetchRow(
     TMDB_LIST_TTL_SECONDS,
     '',
     ctx,
+    useCache,
   );
   const items = (envelope.results ?? [])
     .filter((item) => item.media_type !== 'person' && !item.adult)
@@ -490,7 +493,9 @@ async function fetchRows(
   ctx?: ExecutionContext,
 ): Promise<CatalogRow[]> {
   const settled = await Promise.allSettled(
-    specs.map(([id, title, path, mediaType]) => fetchRow(env, id, title, path, mediaType, false, ctx)),
+    // Whole catalog pages are cached instead (see cachedCatalog), which keeps a cold page load
+    // well under the Workers subrequest limit.
+    specs.map(([id, title, path, mediaType]) => fetchRow(env, id, title, path, mediaType, false, ctx, false)),
   );
   return settled.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []));
 }
@@ -587,7 +592,7 @@ async function buildKidsSafeCatalog(
   return response;
 }
 
-export async function getHomeCatalog(
+async function buildHomeCatalog(
   env: AppBindings,
   kidsSafe = false,
   ctx?: ExecutionContext,
@@ -655,10 +660,10 @@ export async function getHomeCatalog(
     ['classics', 'Timeless Classics', `/discover/movie?sort_by=vote_average.desc&vote_count.gte=1500&primary_release_date.lte=1989-12-31`, 'movie'],
   ], ctx);
 
-  return withComingSoon(rows, await Promise.all([fetchUpcomingItems(env, '/movie/upcoming?region=US', 'movie', ctx), fetchUpcomingItems(env, `/discover/tv?sort_by=popularity.desc&first_air_date.gte=${tomorrowIso()}`, 'tv', ctx)]));
+  return withComingSoon(rows, await Promise.all([fetchUpcomingItems(env, '/movie/upcoming?region=US', 'movie', ctx), fetchUpcomingItems(env, `/discover/movie?sort_by=popularity.desc&primary_release_date.gte=${tomorrowIso()}`, 'movie', ctx), fetchUpcomingItems(env, `/discover/movie?sort_by=popularity.desc&primary_release_date.gte=${tomorrowIso()}&page=2`, 'movie', ctx), fetchUpcomingItems(env, `/discover/tv?sort_by=popularity.desc&first_air_date.gte=${tomorrowIso()}`, 'tv', ctx)]));
 }
 
-export async function getAnimeCatalog(
+async function buildAnimeCatalog(
   env: AppBindings,
   kidsSafe = false,
   ctx?: ExecutionContext,
@@ -710,10 +715,10 @@ export async function getAnimeCatalog(
     ['anime-masterpieces', 'Anime Movie Masterpieces', `/discover/movie?with_genres=16&with_original_language=ja&sort_by=vote_average.desc&vote_count.gte=500`, 'movie'],
   ], ctx);
 
-  return withComingSoon(rows, await Promise.all([fetchUpcomingItems(env, `/discover/tv?with_genres=16&with_original_language=ja&sort_by=popularity.desc&first_air_date.gte=${tomorrowIso()}`, 'tv', ctx)]));
+  return withComingSoon(rows, await Promise.all([fetchUpcomingItems(env, `/discover/tv?with_genres=16&with_original_language=ja&sort_by=popularity.desc&first_air_date.gte=${tomorrowIso()}`, 'tv', ctx), fetchUpcomingItems(env, `/discover/movie?with_genres=16&with_original_language=ja&sort_by=popularity.desc&primary_release_date.gte=${tomorrowIso()}`, 'movie', ctx)]));
 }
 
-export async function getMoviesCatalog(
+async function buildMoviesCatalog(
   env: AppBindings,
   kidsSafe = false,
   ctx?: ExecutionContext,
@@ -774,10 +779,10 @@ export async function getMoviesCatalog(
     ['movies-classics', 'Timeless Classics', `/discover/movie?sort_by=vote_average.desc&vote_count.gte=1500&primary_release_date.lte=1989-12-31`, 'movie'],
   ], ctx);
 
-  return withComingSoon(rows, await Promise.all([fetchUpcomingItems(env, '/movie/upcoming?region=US', 'movie', ctx)]));
+  return withComingSoon(rows, await Promise.all([fetchUpcomingItems(env, '/movie/upcoming?region=US', 'movie', ctx), fetchUpcomingItems(env, `/discover/movie?sort_by=popularity.desc&primary_release_date.gte=${tomorrowIso()}`, 'movie', ctx), fetchUpcomingItems(env, `/discover/movie?sort_by=popularity.desc&primary_release_date.gte=${tomorrowIso()}&page=2`, 'movie', ctx)]));
 }
 
-export async function getTvCatalog(
+async function buildTvCatalog(
   env: AppBindings,
   kidsSafe = false,
   ctx?: ExecutionContext,
@@ -840,7 +845,7 @@ export async function getTvCatalog(
     ['tv-acclaimed', 'Critically Acclaimed', `/discover/tv?sort_by=vote_average.desc&vote_count.gte=1000`, 'tv'],
   ], ctx);
 
-  return withComingSoon(rows, await Promise.all([fetchUpcomingItems(env, `/discover/tv?sort_by=popularity.desc&first_air_date.gte=${tomorrowIso()}`, 'tv', ctx)]));
+  return withComingSoon(rows, await Promise.all([fetchUpcomingItems(env, `/discover/tv?sort_by=popularity.desc&first_air_date.gte=${tomorrowIso()}`, 'tv', ctx), fetchUpcomingItems(env, `/discover/tv?sort_by=popularity.desc&first_air_date.gte=${tomorrowIso()}&page=2`, 'tv', ctx)]));
 }
 
 export async function searchTmdb(
@@ -1042,4 +1047,32 @@ export async function getSeasonDetails(
     overview: raw.overview || '',
     episodes,
   };
+}
+
+export function getHomeCatalog(env: AppBindings, kidsSafe = false, ctx?: ExecutionContext): Promise<CatalogResponse> {
+  return kidsSafe ? buildHomeCatalog(env, true, ctx) : cachedCatalog('home', ctx, () => buildHomeCatalog(env, false, ctx));
+}
+
+export function getAnimeCatalog(env: AppBindings, kidsSafe = false, ctx?: ExecutionContext): Promise<CatalogResponse> {
+  return kidsSafe ? buildAnimeCatalog(env, true, ctx) : cachedCatalog('anime', ctx, () => buildAnimeCatalog(env, false, ctx));
+}
+
+export function getMoviesCatalog(env: AppBindings, kidsSafe = false, ctx?: ExecutionContext): Promise<CatalogResponse> {
+  return kidsSafe ? buildMoviesCatalog(env, true, ctx) : cachedCatalog('movies', ctx, () => buildMoviesCatalog(env, false, ctx));
+}
+
+export function getTvCatalog(env: AppBindings, kidsSafe = false, ctx?: ExecutionContext): Promise<CatalogResponse> {
+  return kidsSafe ? buildTvCatalog(env, true, ctx) : cachedCatalog('tv', ctx, () => buildTvCatalog(env, false, ctx));
+}
+
+const CATALOG_TTL_SECONDS = 30 * 60;
+
+/** One cache entry per catalog page (and day, so Coming Soon moves titles out on release day). */
+async function cachedCatalog(tab: string, ctx: ExecutionContext | undefined, build: () => Promise<CatalogResponse>): Promise<CatalogResponse> {
+  const key = `tmdb:catalog:v3:${tab}:${todayIso()}`;
+  const cached = await getEdgeCache<CatalogResponse>(key);
+  if (cached) return cached;
+  const catalog = await build();
+  if (catalog.rows.length > 0) await setEdgeCache(key, catalog, CATALOG_TTL_SECONDS, ctx);
+  return catalog;
 }

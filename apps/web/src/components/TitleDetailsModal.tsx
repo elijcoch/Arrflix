@@ -282,11 +282,12 @@ function TitleDetailsContent({
                     {upcoming}
                   </span>
                 )}
-                {upcoming && target && (
+                {upcoming && (
                   <button
                     type="button"
                     disabled={!historyRequest}
-                    onClick={() => onPlay({ ...target, searchEarly: true })}
+                    // A series that hasn't premiered may have no episode list yet: look for its first episode.
+                    onClick={() => onPlay({ ...(target ?? { item, details, season: 1, episode: 1 }), searchEarly: true })}
                     className="inline-flex min-h-11 items-center gap-2 rounded-md bg-white/15 px-4 text-sm font-semibold text-white backdrop-blur transition hover:bg-white/25 disabled:opacity-55"
                   >
                     <Search className="h-4 w-4" aria-hidden="true" />
