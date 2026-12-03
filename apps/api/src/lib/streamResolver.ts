@@ -1,4 +1,4 @@
-import type { DownloadStatus, StreamResolveResponse, StreamSource } from '@arrflix/shared';
+import type { DownloadStatus, PlaybackFile, StreamResolveResponse, StreamSource } from '@arrflix/shared';
 import type { AppBindings } from '../types';
 import { getDebridProvider, InvalidVideoSourceError, type DebridItem, type DebridKind, type DebridProvider } from './debrid';
 import { getEdgeCache, setEdgeCache } from './edgeCache';
@@ -66,6 +66,13 @@ function queuedKey(provider: string, kind: DebridKind, id: string) {
 /** A ready item whose file list is still empty hasn't been indexed yet; it isn't proof the release is unplayable. */
 function filesPending(item: DebridItem) {
   return Array.isArray(item.files) && item.files.length === 0;
+}
+
+/** Describe the chosen file so the player can look up subtitles timed for it. */
+function playbackFile(item: DebridItem, fileId: string): PlaybackFile | undefined {
+  const file = item.files?.find((entry) => entry.id === fileId);
+  if (!file) return undefined;
+  return { name: file.name.split('/').pop() || file.name, size: file.size, movieHash: file.movieHash ?? null };
 }
 
 function pickFileId(item: DebridItem, season: number | undefined, episode: number | undefined, context: DownloadResolveContext, fallback?: number | null) {
@@ -167,6 +174,7 @@ export async function resolveOrQueueSource(
     status: 'ready', provider: provider.id, playbackUrl: playback.url, playbackFormat: playback.format,
     selectedSource: source, alternatives, downloadId: existing.id, fileId, mediaType: kind,
     audioTracks: playback.audioTracks, selectedAudioIndex: playback.selectedAudioIndex,
+    file: playbackFile(existing, fileId),
   };
 }
 
@@ -221,6 +229,7 @@ export async function getDownloadProgressAndMaybeResolve(
     return {
       ...status, downloadId: item.id, ready: true, playbackUrl: playback.url, playbackFormat: playback.format, fileId,
       audioTracks: playback.audioTracks, selectedAudioIndex: playback.selectedAudioIndex,
+      file: playbackFile(item, fileId),
     };
   } catch (err) {
     if (!(err instanceof InvalidVideoSourceError)) throw err;

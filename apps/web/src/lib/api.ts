@@ -286,6 +286,8 @@ export const api = {
     episode?: number;
     lang?: string;
     release?: string | null;
+    /** OpenSubtitles fingerprint of the playing file. */
+    hash?: string | null;
   }) => {
     const qs = new URLSearchParams({
       tmdbId: String(params.tmdbId),
@@ -296,6 +298,7 @@ export const api = {
     if (params.season !== undefined) qs.set('season', String(params.season));
     if (params.episode !== undefined) qs.set('episode', String(params.episode));
     if (params.release) qs.set('release', params.release);
+    if (params.hash) qs.set('hash', params.hash);
     return requestJson<{ tracks: SubtitleTrack[] }>(`/api/subtitles?${qs.toString()}`);
   },
 

@@ -75,6 +75,20 @@ export interface StreamSource {
   trackers?: string[];
 }
 
+/** The exact video file being played, used to find subtitles timed for it. */
+export interface PlaybackFile {
+  name: string;
+  size: number;
+  /** OpenSubtitles fingerprint of the file, when the debrid service reports one. */
+  movieHash?: string | null;
+}
+
+/**
+ * How sure we are that an external subtitle lines up with the playing file:
+ * `hash` (made for this exact file), `release` (same release group and source), or null (unverified).
+ */
+export type SubtitleSync = 'hash' | 'release' | null;
+
 export interface SubtitleTrack {
   id: string;
   /** Language tag reported by the provider. */
@@ -85,6 +99,7 @@ export interface SubtitleTrack {
   source: 'opensubtitles' | 'subdl' | 'embedded';
   isDefault?: boolean;
   hearingImpaired?: boolean;
+  synced?: SubtitleSync;
 }
 
 export interface StreamAudioTrack {
@@ -123,6 +138,7 @@ export interface StreamResolveReadyResponse {
   mediaType: StreamSource['sourceType'];
   audioTracks?: StreamAudioTrack[];
   selectedAudioIndex?: number;
+  file?: PlaybackFile;
 }
 
 export interface StreamResolveDownloadingResponse {
@@ -156,6 +172,7 @@ export interface DownloadStatus {
   fileId?: string | null;
   audioTracks?: StreamAudioTrack[];
   selectedAudioIndex?: number;
+  file?: PlaybackFile;
   error?: string;
 }
 

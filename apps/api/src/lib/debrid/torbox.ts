@@ -34,6 +34,7 @@ interface TorBoxRawFile {
   name: string;
   short_name?: string;
   size: number;
+  opensubtitles_hash?: string | null;
 }
 
 interface TorBoxRawItem {
@@ -164,7 +165,10 @@ function mapItem(raw: TorBoxRawItem, kind: DebridKind): DebridItem {
     cached: Boolean(raw.cached),
     createdAt: raw.created_at || new Date().toISOString(),
     updatedAt: raw.updated_at || raw.created_at || new Date().toISOString(),
-    files: raw.files?.map((file) => ({ id: String(file.id), name: file.name || file.short_name || '', size: Number(file.size || 0) })),
+    files: raw.files?.map((file) => ({
+      id: String(file.id), name: file.name || file.short_name || '', size: Number(file.size || 0),
+      movieHash: /^[0-9a-f]{16}$/i.test(file.opensubtitles_hash ?? '') ? file.opensubtitles_hash!.toLowerCase() : null,
+    })),
   };
 }
 

@@ -17,7 +17,8 @@ subtitleRoutes.get('/subtitles', async (c) => {
   const episodeParam = c.req.query('episode');
   const requestedLanguages = (c.req.query('lang') || 'en').toLowerCase();
   const languages = /^[a-z]{2}(,[a-z]{2}){0,4}$/.test(requestedLanguages) ? requestedLanguages : 'en';
-  const release = c.req.query('release') || null;
+  const release = c.req.query('release')?.slice(0, 300) || null;
+  const movieHash = c.req.query('hash') || null;
   let imdbId = c.req.query('imdbId') || null;
 
   if (!Number.isInteger(tmdbId) || tmdbId <= 0) {
@@ -47,6 +48,7 @@ subtitleRoutes.get('/subtitles', async (c) => {
       episode: Number.isFinite(episode) ? episode : undefined,
       languages,
       release,
+      movieHash,
     },
     ctx,
   );

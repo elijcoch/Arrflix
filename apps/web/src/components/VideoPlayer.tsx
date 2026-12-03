@@ -25,6 +25,7 @@ import {
   isSecondaryTrack,
   normalizeTrackLanguage,
   type EpisodeItem,
+  type PlaybackFile,
   type PlaybackFormat,
   type PlaybackPreferences,
   type StreamAudioTrack,
@@ -68,7 +69,7 @@ function readHlsTracks(tracks: MediaPlaylist[]): HlsTrackItem[] {
 
 type SubtitleCandidate =
   | (HlsTrackItem & { kind: 'hls' })
-  | { kind: 'external'; key: string; language: string; label: string; url: string; secondary: boolean; priority: number; isDefault?: boolean };
+  | { kind: 'external'; key: string; language: string; label: string; url: string; secondary: boolean; priority: number; isDefault?: boolean; synced: boolean };
 type AudioCandidate = (StreamAudioTrack & { kind: 'torbox' }) | (HlsTrackItem & { kind: 'hls' });
 
 type MediaStatus = 'opening' | 'ready' | 'waiting' | 'needs-play';
@@ -167,6 +168,8 @@ export function VideoPlayer({
 
   // Tracks (external + embedded HLS)
   const [externalSubs, setExternalSubs] = useState<SubtitleTrack[]>([]);
+  // The exact file playing; subtitles are matched against it, not just the torrent's title.
+  const [playbackFile, setPlaybackFile] = useState<PlaybackFile | null>(null);
   const [subtitleLanguage, setSubtitleLanguage] = useState<string | null>(null);
   const [selectedSubtitleKey, setSelectedSubtitleKey] = useState<string | null>(null);
   const [subtitleOffsetSeconds, setSubtitleOffsetSeconds] = useState(0);
@@ -208,10 +211,15 @@ export function VideoPlayer({
         label: track.label,
         isDefault: track.isDefault,
         secondary: Boolean(track.hearingImpaired) || isSecondaryTrack(track.label),
-        priority: 1,
+        // Subtitles inside the video always line up; verified downloads next; guesses last.
+        priority: track.synced ? 1 : 2,
+        synced: Boolean(track.synced),
       })),
     ];
-    return groupTracksByLanguage(candidates.filter((track) => !failedSubtitleKeys.has(track.key)));
+    const embeddedLanguages = new Set(hlsSubTracks.map((track) => normalizeTrackLanguage(track.language, track.label)));
+    return groupTracksByLanguage(candidates.filter((track) => !failedSubtitleKeys.has(track.key) &&
+      // An unverified download is pointless when the video carries its own subtitles in that language.
+      !(track.kind === 'external' && !track.synced && embeddedLanguages.has(normalizeTrackLanguage(track.language, track.label)))));
   }, [hlsSubTracks, externalSubs, failedSubtitleKeys]);
   const manifestDefaultSubtitle = hlsSubTracks.find((track) => track.isDefault);
   const activeHlsAudioTrack = hlsAudioTracks.find((track) => track.id === activeHlsAudio);
@@ -224,8 +232,10 @@ export function VideoPlayer({
   const wantsSubtitles = preferences.subtitleMode === 'always' || (
     preferences.subtitleMode === 'foreign' && Boolean(currentAudioLanguage) && !preferences.audioLanguages.includes(currentAudioLanguage!)
   );
+  // Only turn subtitles on automatically in a language that has a track known to line up.
   const preferredSubtitleLanguage = preferences.subtitleLanguages.find((language) =>
-    subtitleOptions.some((option) => option.language === language));
+    subtitleOptions.some((option) => option.language === language &&
+      option.candidates.some((candidate) => candidate.kind === 'hls' || candidate.synced)));
   const defaultSubtitleLanguage = preferences.subtitleMode === 'off'
     ? undefined
     : wantsSubtitles && preferredSubtitleLanguage
@@ -477,6 +487,7 @@ export function VideoPlayer({
       setPhase('resolving');
       setMediaStatus('opening');
       setPlaybackUrl(null);
+      setPlaybackFile(null);
 
       const resumeAt = videoRef.current?.currentTime || lastPosition.current;
       const nextSource = candidatePoolRef.current.find(
@@ -539,6 +550,7 @@ export function VideoPlayer({
       setQualityWarning(null);
       setMediaStatus('opening');
       setPlaybackUrl(null);
+      setPlaybackFile(null);
       setDownloadMeta(null);
       setDownloadIssue(null);
       setOpenMenu(null);
@@ -608,6 +620,7 @@ export function VideoPlayer({
 
         if (res.status === 'ready') {
           setPlaybackFormat(res.playbackFormat);
+          setPlaybackFile(res.file ?? null);
           setPlaybackUrl(res.playbackUrl);
           setTorboxAudioTracks(res.audioTracks ?? []);
           setSelectedTorboxAudio(res.selectedAudioIndex ?? 0);
@@ -769,13 +782,16 @@ export function VideoPlayer({
   useEffect(() => { void ensureGoogleCastSdk().catch(() => {}); }, []);
 
   // Fetch external subtitles ranked for the active video release
-  const activeReleaseLabel = selectedSource?.fileName || selectedSource?.title || null;
+  const activeReleaseLabel = playbackFile?.name || selectedSource?.fileName || selectedSource?.title || null;
+  const playbackFileHash = playbackFile?.movieHash ?? null;
+  // Debrid sources report the playing file once ready; wait for it so subtitles match that file.
+  const awaitingFile = Boolean(selectedSource && selectedSource.sourceType !== 'library' && !playbackUrl);
   useEffect(() => {
     setExternalSubs([]);
     setSelectedSubtitleKey(null);
     setSubtitleOffsetSeconds(0);
     setFailedSubtitleKeys(new Set());
-    if (!selectedSource) return;
+    if (!selectedSource || awaitingFile) return;
 
     let active = true;
     api
@@ -787,6 +803,7 @@ export function VideoPlayer({
         episode: target.episode,
         lang: preferences.subtitleLanguages.join(','),
         release: activeReleaseLabel,
+        hash: playbackFileHash,
       })
       .then((res) => {
         if (!active) return;
@@ -796,7 +813,7 @@ export function VideoPlayer({
     return () => {
       active = false;
     };
-  }, [target.item.id, target.item.mediaType, target.season, target.episode, target.details?.imdbId, selectedSource?.id, activeReleaseLabel, preferences.subtitleLanguages]);
+  }, [target.item.id, target.item.mediaType, target.season, target.episode, target.details?.imdbId, selectedSource?.id, activeReleaseLabel, playbackFileHash, awaitingFile, preferences.subtitleLanguages]);
 
   // Resolve Next Episode metadata for TV / Anime
   useEffect(() => {
@@ -867,6 +884,7 @@ export function VideoPlayer({
 
         if (status.ready && status.playbackUrl) {
           setPlaybackFormat(status.playbackFormat || 'hls');
+          setPlaybackFile(status.file ?? null);
           setPlaybackUrl(status.playbackUrl);
           setTorboxAudioTracks(status.audioTracks ?? []);
           setSelectedTorboxAudio(status.selectedAudioIndex ?? 0);

@@ -1,4 +1,4 @@
-import { normalizeTrackLanguage, type SubtitleTrack } from '@arrflix/shared';
+import { normalizeTrackLanguage, type SubtitleSync, type SubtitleTrack } from '@arrflix/shared';
 import type { AppBindings } from '../types';
 import { getEdgeCache, setEdgeCache } from './edgeCache';
 
@@ -17,6 +17,7 @@ interface OpenSubtitlesSearchItem {
     ratings?: number;
     fps?: number;
     release?: string;
+    moviehash_match?: boolean;
     files?: Array<{ file_id?: number; file_name?: string }>;
   };
 }
@@ -32,7 +33,7 @@ interface SubDlSubtitleItem {
   url?: string;
 }
 
-interface CachedSubtitleCandidate {
+export interface CachedSubtitleCandidate {
   track: SubtitleTrack;
   releaseName: string;
   hi: boolean;
@@ -40,6 +41,10 @@ interface CachedSubtitleCandidate {
   trusted: boolean;
   downloads: number;
   ratings: number;
+  /** Individual release/file names the provider lists for this subtitle. */
+  releaseNames?: string[];
+  /** OpenSubtitles confirmed this subtitle was made for the exact playing file. */
+  hashMatch?: boolean;
 }
 
 interface ZipEntry {
@@ -139,6 +144,37 @@ function scoreSubtitleCandidate(
   score += Math.min(25, shared * 8);
 
   return score;
+}
+
+function releaseStem(text: string): string {
+  return text.toLowerCase().replace(/\.(?:mkv|mp4|avi|m4v|webm|srt|vtt|ass|ssa)$/i, '').replace(/[^a-z0-9]+/g, '');
+}
+
+/**
+ * Whether a subtitle is known to line up with the playing file. Timing differs between sources (web vs
+ * Blu-ray cuts, different frame rates), so only an OpenSubtitles hash match, the same release, or the
+ * same group on the same source counts.
+ */
+export function subtitleSync(
+  candidate: Pick<CachedSubtitleCandidate, 'releaseName' | 'releaseNames' | 'hashMatch'>,
+  streamRelease?: string | null,
+): SubtitleSync {
+  if (candidate.hashMatch) return 'hash';
+  const target = streamRelease?.trim();
+  if (!target) return null;
+  const names = (candidate.releaseNames ?? []).filter(Boolean);
+  if (names.length === 0) names.push(candidate.releaseName);
+  const targetStem = releaseStem(target);
+  if (targetStem.length >= 8 && names.some((name) => releaseStem(name) === targetStem)) return 'release';
+
+  const targetGroup = extractReleaseGroup(target);
+  if (!targetGroup) return null;
+  const targetFormat = extractReleaseFormat(target);
+  return names.some((name) => {
+    if (extractReleaseGroup(name) !== targetGroup) return false;
+    const subFormat = extractReleaseFormat(name);
+    return !(targetFormat && subFormat && targetFormat !== subFormat);
+  }) ? 'release' : null;
 }
 
 /** Decode raw subtitle bytes handling UTF-16 BOMs, UTF-8, and Windows-1252 fallback. */
@@ -386,17 +422,21 @@ export async function searchExternalSubtitles(
     episode?: number;
     languages?: string;
     release?: string | null;
+    /** OpenSubtitles fingerprint of the playing file. */
+    movieHash?: string | null;
   },
   ctx?: ExecutionContext,
 ): Promise<SubtitleTrack[]> {
   const langs = (params.languages || 'en').toLowerCase();
+  const movieHash = /^[0-9a-f]{16}$/i.test(params.movieHash ?? '') ? params.movieHash!.toLowerCase() : null;
   const cacheKey = [
-    'subs:pool:v3',
+    'subs:pool:v4',
     params.mediaType,
     params.tmdbId,
     params.season ?? '-',
     params.episode ?? '-',
     langs,
+    movieHash ?? '-',
   ].join(':');
 
   let candidates = await getEdgeCache<CachedSubtitleCandidate[]>(cacheKey);
@@ -419,6 +459,7 @@ export async function searchExternalSubtitles(
           osUrl.searchParams.set('episode_number', String(params.episode));
         }
         osUrl.searchParams.set('languages', langs);
+        if (movieHash) osUrl.searchParams.set('moviehash', movieHash);
 
         const res = await fetch(osUrl.toString(), {
           headers: {
@@ -430,7 +471,10 @@ export async function searchExternalSubtitles(
 
         if (res.ok) {
           const json = (await res.json()) as { data?: OpenSubtitlesSearchItem[] };
-          for (const item of (json.data ?? []).slice(0, 20)) {
+          // Hash matches first: they were timed against this exact file.
+          const items = [...(json.data ?? [])].sort((a, b) =>
+            Number(Boolean(b.attributes?.moviehash_match)) - Number(Boolean(a.attributes?.moviehash_match)));
+          for (const item of items.slice(0, 30)) {
             const file = item.attributes?.files?.[0];
             if (!file?.file_id) continue;
             const lang = item.attributes?.language || 'en';
@@ -446,6 +490,8 @@ export async function searchExternalSubtitles(
                 hearingImpaired: Boolean(item.attributes?.hearing_impaired),
               },
               releaseName: `${item.attributes?.release ?? ''} ${file.file_name ?? ''}`.trim(),
+              releaseNames: [item.attributes?.release ?? '', file.file_name ?? ''].filter(Boolean),
+              hashMatch: Boolean(item.attributes?.moviehash_match),
               hi: Boolean(item.attributes?.hearing_impaired),
               aiTranslated: Boolean(item.attributes?.ai_translated || item.attributes?.machine_translated),
               trusted: Boolean(item.attributes?.from_trusted),
@@ -509,6 +555,7 @@ export async function searchExternalSubtitles(
                 hearingImpaired: Boolean(item.hi),
               },
               releaseName: `${item.release_name || ''} ${item.name || ''}`.trim(),
+              releaseNames: [item.release_name ?? '', item.name ?? ''].filter(Boolean),
               hi: Boolean(item.hi),
               aiTranslated: false,
               trusted: false,
@@ -534,14 +581,42 @@ export async function searchExternalSubtitles(
 
   if (candidates.length === 0) return [];
 
-  const ranked = [...candidates]
-    .sort((a, b) => scoreSubtitleCandidate(b, params.release) - scoreSubtitleCandidate(a, params.release))
-    .map((entry, index): SubtitleTrack => ({
-      ...entry.track,
-      isDefault: index === 0,
-    }));
+  return selectSyncedSubtitles(candidates, params.release);
+}
 
-  return ranked;
+const SYNC_RANK: Record<string, number> = { hash: 0, release: 1, none: 2 };
+
+/**
+ * Keep only subtitles known to line up with the playing file. A language with no verified match keeps
+ * its single best guess (labeled as possibly out of sync) so it can still be picked by hand, but it is
+ * never chosen automatically.
+ */
+export function selectSyncedSubtitles(candidates: CachedSubtitleCandidate[], release?: string | null): SubtitleTrack[] {
+  const scored = candidates.map((entry) => ({
+    entry,
+    sync: subtitleSync(entry, release),
+    score: scoreSubtitleCandidate(entry, release),
+  }));
+  scored.sort((a, b) => SYNC_RANK[a.sync ?? 'none']! - SYNC_RANK[b.sync ?? 'none']! || b.score - a.score);
+
+  const verifiedLanguages = new Set(
+    scored.filter((item) => item.sync).map((item) => normalizeTrackLanguage(item.entry.track.language)),
+  );
+  const guessedLanguages = new Set<string>();
+  const kept = scored.filter((item) => {
+    if (item.sync) return true;
+    const language = normalizeTrackLanguage(item.entry.track.language);
+    if (verifiedLanguages.has(language) || guessedLanguages.has(language)) return false;
+    guessedLanguages.add(language);
+    return true;
+  });
+
+  return kept.map((item, index): SubtitleTrack => ({
+    ...item.entry.track,
+    label: item.sync ? item.entry.track.label : `${item.entry.track.label} (may be out of sync)`,
+    synced: item.sync,
+    isDefault: index === 0 && item.sync !== null,
+  }));
 }
 
 /** Download an external subtitle (OpenSubtitles or SubDL) server-side and convert to WebVTT. */

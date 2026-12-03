@@ -806,8 +806,20 @@ describe('Phase 3: TMDB Proxy, Ranker, TorBox Engine, Subtitles & Cron Cleanup',
         episode: 5,
         release: 'Show.S02E05.1080p.ATVP.WEB-DL.DDP5.1-FLUX.mkv',
       });
-      expect(webRanked[0]?.id).toBe('os_202');
-      const subdlTrack = webRanked.find((t) => t.source === 'subdl');
+      // Only the subtitle made for this release is offered; the BluRay and season-pack guesses are dropped.
+      expect(webRanked.map((t) => t.id)).toEqual(['os_202']);
+      expect(webRanked[0]).toMatchObject({ synced: 'release', isDefault: true });
+
+      // With nothing verified, the single best guess stays available (never auto-selected) and SubDL URLs carry the episode
+      const guessed = await searchExternalSubtitles(mockEnv, {
+        tmdbId: 55555, mediaType: 'tv', imdbId: 'tt5555555', season: 2, episode: 5,
+        release: 'Show.S02E05.720p.HDTV.x264-OTHER.mkv',
+      });
+      expect(guessed).toHaveLength(1);
+      expect(guessed[0]).toMatchObject({ synced: null, isDefault: false });
+      const subdlTrack = (await searchExternalSubtitles(mockEnv, {
+        tmdbId: 55555, mediaType: 'tv', imdbId: 'tt5555555', season: 2, episode: 5, release: 'Show.S02.Complete.WEB-DL',
+      })).find((t) => t.source === 'subdl');
       expect(subdlTrack?.url).toContain('season=2');
       expect(subdlTrack?.url).toContain('episode=5');
 

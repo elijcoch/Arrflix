@@ -6,6 +6,8 @@ export interface DebridFile {
   id: string;
   name: string;
   size: number;
+  /** OpenSubtitles fingerprint, when the provider computes one. */
+  movieHash?: string | null;
 }
 
 /** A download in the user's debrid account, normalized across providers. */
