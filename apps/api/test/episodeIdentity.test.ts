@@ -2,7 +2,7 @@ import { hasUnsafeOrNonFeatureTags } from '@arrflix/shared';
 import { describe, expect, it } from 'vitest';
 import { labelHasPhrase, otherCourPhrases, pickKitsuTargetsForEpisode, targetCourPhrases, type AnimeMetadata } from '../src/lib/anime';
 import { selectBestVideoFile } from '../src/lib/ranker';
-import { episodeLabelConflicts } from '../src/lib/scraper';
+import { episodeLabelConflicts, looksLikeNamesakeRelease } from '../src/lib/scraper';
 
 // Jujutsu Kaisen as TMDB lists it today: one 59-episode season, while ARM still maps Season 2 to TMDB S2.
 const jjk: AnimeMetadata = {
@@ -82,5 +82,16 @@ describe('episode identity', () => {
     expect(hasUnsafeOrNonFeatureTags('Dune-Part-Three_IMAX_TLR-1_3840x2160_HEVC_10bit_DTS-HD_MA_AC3_51.mkv')).toBe(true);
     expect(hasUnsafeOrNonFeatureTags('DUNE - PART THREE (2026) - Trailer 2 [4K Ultra HD].mkv')).toBe(true);
     expect(hasUnsafeOrNonFeatureTags('Dune.Part.Two.2024.1080p.WEB-DL.H264.AAC-InMemoryOfEVO.mkv')).toBe(false);
+  });
+
+  it('keeps a same-named live-action show out of anime results', () => {
+    const anime = { tmdbId: 37854, mediaType: 'tv' as const, isAnime: true, season: 1, episode: 1,
+      episodeName: "I'm Luffy! The Man Who Will Become the Pirate King!", namesakeEpisodeTitles: ['ROMANCE DAWN'] };
+    const release = (title: string) => ({ id: title, provider: 'torrentio' as const, sourceType: 'torrent' as const, title, infoHash: 'a'.repeat(40), sizeBytes: 1e9, cached: true, seeders: 5 });
+    expect(looksLikeNamesakeRelease(anime, release('One.Piece.S01E01.1080p.ENG.And.ESP.LATINO.DDP5.1.Atmos.MKV-BEN.THE.MEN.mkv'))).toBe(true);
+    expect(looksLikeNamesakeRelease(anime, release('One Piece.S01E01.1080p.dual-lat.cinecalidad.com.mx.mp4'))).toBe(true);
+    expect(looksLikeNamesakeRelease(anime, release('One.Piece.S01E01.1080p.NF.WEB-DL.MULTi.AAC2.0.H.264.MSubs-ToonsHub.mkv'))).toBe(false);
+    expect(looksLikeNamesakeRelease(anime, release('[AnimeRG] One Piece - 001 [1080p] [Dual-Audio].mkv'))).toBe(false);
+    expect(looksLikeNamesakeRelease({ ...anime, namesakeEpisodeTitles: [] }, release('One.Piece.S01E01.1080p.WEB.mkv'))).toBe(false);
   });
 });

@@ -1076,3 +1076,40 @@ async function cachedCatalog(tab: string, ctx: ExecutionContext | undefined, bui
   if (catalog.rows.length > 0) await setEdgeCache(key, catalog, CATALOG_TTL_SECONDS, ctx);
   return catalog;
 }
+
+function normalizeShowName(name: string): string {
+  return name.normalize('NFKD').toLowerCase().replace(/\p{M}/gu, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+
+/**
+ * Episode titles that other shows with the same name use for this season/episode (e.g. "Romance Dawn",
+ * the live-action One Piece's first episode, when the anime's S01E01 is requested). Release names
+ * rarely carry a year, so these titles are how a namesake's release is told apart.
+ */
+export async function getNamesakeEpisodeTitles(
+  env: AppBindings,
+  show: { tmdbId: number; title: string; season: number; episode: number; episodeName?: string | null },
+  ctx?: ExecutionContext,
+): Promise<string[]> {
+  try {
+    const target = normalizeShowName(show.title);
+    const search = await fetchTmdbJson<{ results?: Array<{ id: number; name?: string; original_name?: string }> }>(
+      env, `/search/tv?query=${encodeURIComponent(show.title)}`, TMDB_LIST_TTL_SECONDS, '', ctx,
+    );
+    const namesakes = (search.results ?? [])
+      .filter((result) => result.id !== show.tmdbId &&
+        [result.name, result.original_name].some((name) => name && normalizeShowName(name) === target))
+      .slice(0, 3);
+    const own = show.episodeName ? normalizeShowName(show.episodeName) : '';
+    const titles = await Promise.all(namesakes.map(async (namesake) => {
+      const season = await getSeasonDetails(env, namesake.id, show.season, ctx).catch(() => null);
+      const name = season?.episodes?.find((ep) => ep.episodeNumber === show.episode)?.name?.trim();
+      // Generic titles ("Episode 1", "Pilot") say nothing about which show a release belongs to.
+      if (!name || /^(episode|chapter|part)\s*\d+$|^pilot$/i.test(name)) return null;
+      return own && (own.includes(normalizeShowName(name)) || normalizeShowName(name).includes(own)) ? null : name;
+    }));
+    return titles.filter((title): title is string => Boolean(title));
+  } catch {
+    return [];
+  }
+}

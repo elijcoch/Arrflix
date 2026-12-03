@@ -269,9 +269,10 @@ export function audioLanguageTier(label: string, options: RankOptions = {}): 0 |
   const langs = parseReleaseLanguages(label);
   let audio = langs.audio;
   if (langs.dual && audio.length < 2) {
-    // "Dual audio" anime is Japanese + English; elsewhere it's the original plus the tagged dub
-    // (e.g. "Dual-Lat" is Spanish + original), so English is only assumed for anime.
-    audio = [...new Set([...audio, original, ...(options.isAnime ? ['en'] : [])].filter(Boolean))];
+    // Untagged "dual audio" anime is Japanese + English; otherwise it's the original plus the tagged dub
+    // (e.g. "Dual-Lat" is Spanish + original), so English is only assumed when no other dub is named.
+    const namesOtherDub = audio.some((lang) => lang !== original && lang !== 'en');
+    audio = [...new Set([...audio, original, ...(options.isAnime && !namesOtherDub ? ['en'] : [])].filter(Boolean))];
   }
   if (audio.length === 0) audio = langs.multi ? [] : original ? [original] : [];
   if (primary && audio.includes(primary)) return 0;
@@ -305,6 +306,9 @@ export function scoreStreamCandidate(
     score += 400;
   } else if (candidate.sourceType === 'torrent' && candidate.seeders <= 0) {
     score -= 40_000;
+  } else if (candidate.sizeBytes > 0) {
+    // Downloads are fast, but a whole-season pack still takes far longer than one episode.
+    score -= Math.min(3_000, Math.round((candidate.sizeBytes / 1e9) * 120));
   }
 
   if (hasTheaterCaptureTags(candidate.title, candidate.fileName) || SAMPLE_TAG_PATTERN.test(combinedLabel)) {

@@ -10,7 +10,7 @@ import { labelHasPhrase, resolveEpisodeNumbering } from '../lib/anime';
 import { getExecutionContextSafe } from '../lib/edgeCache';
 import { resolveRequestedProfileKidsMode } from '../lib/profilePin';
 import { discoverRankedSources, resolveEpisodeIdentity, type ScrapeQuery } from '../lib/scraper';
-import { getMediaDetails, getSeasonDetails, KidsRestrictedError } from '../lib/tmdb';
+import { getMediaDetails, getNamesakeEpisodeTitles, getSeasonDetails, KidsRestrictedError } from '../lib/tmdb';
 import { InvalidVideoSourceError, tryGetDebridProvider } from '../lib/debrid';
 import { selectBestVideoFile } from '../lib/ranker';
 import { findLibraryMatch, isJellyfinConfigured, libraryPlaybackUrl, libraryStreamSource } from '../lib/library/jellyfin';
@@ -172,6 +172,10 @@ streamRoutes.post('/stream/resolve', async (c) => {
     return c.json({ error: 'No debrid service is configured on this server.', code: 'DEBRID_NOT_CONFIGURED' }, 503);
   }
 
+  const namesakeEpisodeTitles = body.mediaType === 'tv' && title && typeof body.season === 'number' && body.season > 0 &&
+    typeof body.episode === 'number'
+    ? await getNamesakeEpisodeTitles(c.env, { tmdbId: body.tmdbId, title, season: body.season, episode: body.episode, episodeName }, ctx)
+    : [];
   const scrapeQuery: ScrapeQuery = {
       tmdbId: body.tmdbId,
       imdbId,
@@ -193,6 +197,7 @@ streamRoutes.post('/stream/resolve', async (c) => {
       isUnreleased,
       originalLanguage: details?.originalLanguage ?? null,
       searchEarly: body.searchEarly === true,
+      namesakeEpisodeTitles,
       episodeAirDate: matchedEpisode?.airDate ?? null,
       episodeRuntimeMinutes: matchedEpisode?.runtime ?? details?.runtime ?? null,
       seasonEpisodes: seasonDetails?.episodes?.map((ep) => ({ episodeNumber: ep.episodeNumber, airDate: ep.airDate })),

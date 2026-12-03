@@ -13,6 +13,7 @@ import {
   type KitsuTarget,
   labelHasPhrase,
   otherCourPhrases,
+  romajiTokens,
   targetCourPhrases,
   queryKnabenApi,
   queryNyaaAnime,
@@ -81,6 +82,8 @@ export interface ScrapeQuery {
   episodeRuntimeMinutes?: number | null;
   /** The viewer is deliberately looking for an early copy of an unreleased title. */
   searchEarly?: boolean;
+  /** Episode titles of other shows with the same name for this episode (see getNamesakeEpisodeTitles). */
+  namesakeEpisodeTitles?: string[];
 }
 
 /** Season/episode labels a release may carry and still be the requested episode. */
@@ -599,10 +602,15 @@ function namesOtherArc(candidate: Pick<RawCandidateSource, 'title' | 'fileName'>
 
 /** Work out how releases may label the requested episode, and which arc names rule a release out. */
 export async function resolveEpisodeIdentity(query: ScrapeQuery, ctx?: ExecutionContext): Promise<EpisodeIdentity> {
+  // A release naming a same-titled show's episode (e.g. the live-action One Piece's "Romance Dawn")
+  // belongs to that show, so it's treated like another arc.
+  const namesakePhrases = (query.namesakeEpisodeTitles ?? [])
+    .map((title) => romajiTokens(title).filter((word) => word.length >= 3))
+    .filter((words) => words.length >= 2);
   if (!query.isAnime || !query.title) {
     return {
       searchTitles: query.title ? [query.title, ...(query.alternativeTitles ?? [])] : [],
-      kitsuTargets: [], aliases: [], otherArcPhrases: [], targetArcPhrases: [],
+      kitsuTargets: [], aliases: [], otherArcPhrases: namesakePhrases, targetArcPhrases: [],
     };
   }
   const animeMeta = await resolveAnimeMetadata(
@@ -631,7 +639,7 @@ export async function resolveEpisodeIdentity(query: ScrapeQuery, ctx?: Execution
     searchTitles: animeMeta.searchTitles,
     kitsuTargets,
     aliases: kitsuTargets.filter((t) => t.releaseSeason).map((t) => [t.releaseSeason!, t.episode]),
-    otherArcPhrases: kitsuTargets.length === 1 ? otherCourPhrases(animeMeta, kitsuTargets[0]!.kitsuId, showTitles) : [],
+    otherArcPhrases: [...(kitsuTargets.length === 1 ? otherCourPhrases(animeMeta, kitsuTargets[0]!.kitsuId, showTitles) : []), ...namesakePhrases],
     targetArcPhrases: kitsuTargets.length === 1 ? targetCourPhrases(animeMeta, kitsuTargets[0]!.kitsuId, showTitles) : [],
   };
 }
@@ -646,6 +654,23 @@ function claimsRetailBeforeRelease(query: ScrapeQuery, candidate: RawCandidateSo
   if (!query.isUnreleased || query.searchEarly) return false;
   const label = `${candidate.title} ${candidate.fileName ?? ''}`;
   return RETAIL_SOURCE_LABEL.test(label) && !hasTheaterCaptureTags(candidate.title, candidate.fileName);
+}
+
+const ANIME_RELEASE_CUE = /\[[^\]]+\]|\b(jpn|jap|japanese|vostfr|subbed|subs|msubs|multi[\s._-]?subs?|crunchyroll|cr|funi|funimation|hidive|anime|bd(?:rip)?[\s._-]?jp)\b|(?:^|[\s._-])-[\s._]*\d{2,4}(?:v\d)?(?=[\s._\[(]|$)/i;
+
+/**
+ * When a live-action (or other) show shares an anime's name, a plain "Show.S01E01.1080p.WEB" release
+ * could be either. Keep it only if something marks it as the anime: a fansub group, Japanese audio,
+ * an anime source, absolute numbering, or the anime's own episode title.
+ */
+export function looksLikeNamesakeRelease(query: ScrapeQuery, candidate: RawCandidateSource): boolean {
+  if (!query.isAnime || !query.namesakeEpisodeTitles?.length) return false;
+  const label = `${candidate.title} ${candidate.fileName ?? ''}`;
+  if (!SEASON_EPISODE_LABEL.test(label)) return false;
+  if (ANIME_RELEASE_CUE.test(label)) return false;
+  const ownTitle = query.episodeName ? romajiTokens(query.episodeName).filter((word) => word.length >= 4) : [];
+  if (ownTitle.length >= 2 && labelHasPhrase(label, [ownTitle.slice(0, 3)])) return false;
+  return true;
 }
 
 /** A user-configured Stremio addon URL (with or without `/manifest.json`). */
@@ -674,6 +699,7 @@ export async function discoverSourceCandidates(
     query.year ?? '-',
     query.seasonYear ?? '-',
     query.isUnreleased && query.searchEarly ? 'early' : 'std',
+    (query.namesakeEpisodeTitles ?? []).join('|').slice(0, 80),
   ].join(':');
 
   const cached = await getEdgeCache<RawCandidateSource[]>(cacheKey);
@@ -832,6 +858,7 @@ export async function discoverSourceCandidates(
       : null;
   const isPlayableCandidate = (candidate: RawCandidateSource) =>
     !claimsRetailBeforeRelease(query, candidate) &&
+    !looksLikeNamesakeRelease(query, candidate) &&
     !namesOtherArc(candidate, identity.otherArcPhrases) &&
     !(episodeRules && episodeLabelConflicts(candidate.fileName || candidate.title, episodeRules)) &&
     !hasUnsafeOrNonFeatureTags(candidate.title, candidate.fileName, candidate.magnetOrLink) &&
