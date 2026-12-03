@@ -32,7 +32,7 @@ const VideoPlayer = lazy(() =>
 const OPENING_PLAYED_KEY = 'arrflix_opening_played';
 const ACTIVE_PROFILE_KEY = 'arrflix_active_profile_id';
 const MEDIA_GRID_CLASSES =
-  'grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6';
+  'grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 min-[1800px]:grid-cols-8 min-[2400px]:grid-cols-10';
 const HERO_SHELF_OVERLAP = '-mt-[min(2.5rem,5svh)] sm:-mt-[min(4rem,7svh)]';
 
 type RequestResult<T> = { key: string; data: T } | { key: string; error: true };

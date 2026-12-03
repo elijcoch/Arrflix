@@ -27,7 +27,8 @@ interface MediaCardProps {
   onToggleMyList: (item: MediaItem) => void;
 }
 
-export const carouselCardWidth = 'w-[clamp(7.5rem,38vw,10rem)] sm:w-44 lg:w-48';
+// Cards keep a fixed size up to large desktops, then scale with the window on very wide screens.
+export const carouselCardWidth = 'w-[clamp(7.5rem,38vw,10rem)] sm:w-44 lg:w-48 min-[1800px]:w-[10.5vw]!';
 
 export function MediaCard({
   item,

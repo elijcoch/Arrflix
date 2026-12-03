@@ -1,4 +1,6 @@
-# Arrflix
+<h1 align="center">
+  <img src="apps/web/public/assets/wordmark.png" alt="Arrflix" width="360">
+</h1>
 
 A private, invite-only streaming app with a Netflix-style interface for your family and friends. Browse movies, TV and anime from TMDB, and play them from **your own media server** (Jellyfin/Emby), a **debrid service** (TorBox, Real-Debrid, Premiumize, AllDebrid), or both.
 

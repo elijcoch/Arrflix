@@ -152,7 +152,7 @@ export function ContinueWatchingRow({ items, pendingItems, onResume, onRemove }:
         return (
           <div
             key={item.id}
-            className="group relative w-60 shrink-0 snap-start overflow-hidden rounded bg-[#181818] sm:w-72"
+            className="group relative w-60 shrink-0 snap-start overflow-hidden rounded bg-[#181818] sm:w-72 min-[1800px]:w-[16vw]!"
           >
             <button
               type="button"
