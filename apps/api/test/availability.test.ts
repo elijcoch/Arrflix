@@ -486,7 +486,7 @@ describe('Media Availability, Anime Pipeline & Edge Cache Compliance', () => {
       if (url.startsWith('https://comet.elfhosted.com/')) {
         return new Response('Forbidden', { status: 403 });
       }
-      if (url.startsWith('https://mediafusion.elfhosted.com/')) {
+      if (url.startsWith('https://stremthru.elfhosted.com/') && url.includes('tt10233448')) {
         return Response.json({
           streams: [
             {
@@ -563,7 +563,7 @@ describe('Media Availability, Anime Pipeline & Edge Cache Compliance', () => {
       expect(results[1]?.cached).toBe(true);
       expect(results.map((r) => r.provider)).toContain('torbox_usenet');
       expect(results.map((r) => r.provider)).toContain('nyaa');
-      expect(results.map((r) => r.provider)).toContain('mediafusion');
+      expect(results.map((r) => r.provider)).toContain('stremthru');
       expect(results.map((r) => r.infoHash)).toContain(hashShared);
       expect(results.map((r) => r.infoHash)).toContain(hashUncachedSeeded);
       // Dead 0-seeder uncached torrent is excluded behind healthy seeded alternatives

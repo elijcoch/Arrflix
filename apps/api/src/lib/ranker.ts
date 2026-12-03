@@ -393,7 +393,7 @@ export function rankStreamSources(
 const VIDEO_EXT_PATTERN = /\.(mp4|mkv|webm|m4v|mov|avi|ts)$/i;
 const EXTRA_DIR_PATTERN = /(?:^|[\\/])(extras?|bonus|featurettes?|trailers?|teasers?|samples?|menus?|ncops?|nceds?)[\\/]/i;
 const EXTRA_FILE_PATTERN =
-  /(?:^|[\s._\[(-])(sample|ncop\d*|nced\d*|creditless|trailer|teaser|tsr\d*(?:\.\d+)?|sneak[\s._-]?peek|tv[\s._-]?spot|featurette|promo|clip|behind[\s._-]?the[\s._-]?scenes|interview|menu|pv\d+)(?:[\s._\])-]|$)/i;
+  /(?:^|[\s._\[(-])(sample|ncop\d*|nced\d*|creditless|trailer|teaser|tlr\d*|tsr\d*(?:\.\d+)?|sneak[\s._-]?peek|tv[\s._-]?spot|featurette|promo|clip|behind[\s._-]?the[\s._-]?scenes|interview|menu|pv\d+)(?:[\s._\])-]|$)/i;
 export const MIN_FEATURE_MOVIE_BYTES = 20_000_000;
 const TECH_NOISE_PATTERN =
   /(\[[a-f0-9]{6,8}\]|\b(2160p|1080p|720p|480p|576p|4k|uhd|fhd|h\.?264|x264|avc|h\.?265|x265|hevc|av1|10bit|8bit|aac\d*(?:\.\d)?|ddp?\d*(?:\.\d)?|ac3|eac3|dts(?:-hd)?|truehd|flac|\d\.\d|web-?dl|webrip|bluray|bdrip|dvdrip|hdrip)\b|\((?:19|20)\d{2}\)|\b(?:19|20)\d{2}\b)/gi;

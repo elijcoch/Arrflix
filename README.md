@@ -110,6 +110,10 @@ Set these as Worker secrets (`npx wrangler secret put NAME`), in `.env` for Dock
 
 `OPENSUBTITLES_API_KEY` ([OpenSubtitles](https://www.opensubtitles.com/consumers)) and `SUBDL_API_KEY` ([SubDL](https://subdl.com/panel/api)) add external subtitles in each profile's languages.
 
+### Release sources (optional)
+
+Arrflix searches Torrentio, StremThru, Knaben, Torrents-CSV, TorBox's own search (with TorBox) and, for anime, Nyaa, SubsPlease and TokyoTosho. Releases your debrid service doesn't have yet are added to it and downloaded. The public Comet and MediaFusion instances refuse unconfigured requests; to include them, configure your own and set `COMET_URL` / `MEDIAFUSION_URL` to the addon URL (the part before `/manifest.json`).
+
 ## Reaching a local media server
 
 The Cloudflare Worker has to reach Jellyfin over the internet. The simplest safe way is a [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/get-started/create-remote-tunnel/): install `cloudflared` next to Jellyfin, publish it on a hostname such as `jellyfin.example.com`, and set `JELLYFIN_URL` to that address. Requests and Radarr/Sonarr work the same way. Library playback is proxied through the Worker, so it uses Cloudflare bandwidth. If your library is large or your upload is slow, the Docker self-host keeps everything on your network.

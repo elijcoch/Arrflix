@@ -187,7 +187,7 @@ export interface StreamQualityWarning {
 
 const MEDIA_EXT_PATTERN = /\.(mp4|mkv|webm|m4v|mov|avi|ts|srt|vtt)$/i;
 const UNSAFE_OR_NON_FEATURE_PATTERN =
-  /([\u202a-\u202e\u2066-\u2069]|\.(?:exe|scr|lnk|bat|cmd|msi|com|apk|rar|7z|zip|iso)(?:\.(?:mkv|mp4|avi|m4v|webm|mov))?\s*(?:$|[\r\n&])|\b(?:official[\s._-]+)?(?:trailers?|teasers?|tsr\d*(?:\.\d+)?|sneak[\s._-]?peek|tv[\s._-]?spot|featurettes?|promos?|ncop\d*|nced\d*|samples?)\b)/i;
+  /([\u202a-\u202e\u2066-\u2069]|\.(?:exe|scr|lnk|bat|cmd|msi|com|apk|rar|7z|zip|iso)(?:\.(?:mkv|mp4|avi|m4v|webm|mov))?\s*(?:$|[\r\n&])|(?<![a-z0-9])(?:official[\s._-]+)?(?:trailers?|teasers?|tlr\d*|tsr\d*(?:\.\d+)?|sneak[\s._-]?peek|tv[\s._-]?spot|featurettes?|promos?|ncop\d*|nced\d*|samples?)(?![a-z0-9]))/i;
 const THEATER_CAPTURE_EXPLICIT_PATTERN =
   /\b(camrip|cam-?rip|hdcam|hd-?cam|hdts|hd-?ts|telesync|tele-?sync|hdtc|hd-?tc|telecine|screener|dvdscr|bdscr|webscr|workprint|pdvd|predvd|hqcam|hq-?cam|hqts|hq-?ts|1xbet)\b/i;
 const THEATER_CAPTURE_SHORT_TAG_PATTERN = /(?:^|[\s._\[(-])(cam|ts|tc)(?=$|[\s._\])-])/i;

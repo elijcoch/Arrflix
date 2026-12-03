@@ -79,5 +79,8 @@ describe('episode identity', () => {
     expect(hasUnsafeOrNonFeatureTags('Home.Alone.1990.1080p.BluRay.exe')).toBe(true);
     expect(hasUnsafeOrNonFeatureTags('Home.Alone.1990.1080p.zip\n👤 900 💾 4 GB')).toBe(true);
     expect(hasUnsafeOrNonFeatureTags('magnet:?xt=urn:btih:abc&dn=Home.Alone.1990.rar&tr=udp')).toBe(true);
+    expect(hasUnsafeOrNonFeatureTags('Dune-Part-Three_IMAX_TLR-1_3840x2160_HEVC_10bit_DTS-HD_MA_AC3_51.mkv')).toBe(true);
+    expect(hasUnsafeOrNonFeatureTags('DUNE - PART THREE (2026) - Trailer 2 [4K Ultra HD].mkv')).toBe(true);
+    expect(hasUnsafeOrNonFeatureTags('Dune.Part.Two.2024.1080p.WEB-DL.H264.AAC-InMemoryOfEVO.mkv')).toBe(false);
   });
 });

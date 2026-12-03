@@ -38,6 +38,9 @@ export interface OptionalRuntimeSecrets {
   ACCESS_TEAM_DOMAIN?: string;
   ACCESS_AUD?: string;
   OPENSUBTITLES_API_KEY?: string;
+  /** Your own configured Comet / MediaFusion Stremio addon URLs (the public instances need a config). */
+  COMET_URL?: string;
+  MEDIAFUSION_URL?: string;
   SUBDL_API_KEY?: string;
   CF_API_TOKEN?: string;
   CF_ACCOUNT_ID?: string;

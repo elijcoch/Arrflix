@@ -21,6 +21,10 @@ ALLDEBRID_API_KEY=
 OPENSUBTITLES_API_KEY=
 SUBDL_API_KEY=
 
+# --- Extra release sources (optional) ---------------------------------------
+# COMET_URL=
+# MEDIAFUSION_URL=
+
 # --- Local development ------------------------------------------------------
 # Signs every local request in as this email (only on localhost / private IPs).
 DEV_USER_EMAIL=you@example.com

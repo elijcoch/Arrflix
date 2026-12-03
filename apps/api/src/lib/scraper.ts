@@ -633,6 +633,12 @@ export async function resolveEpisodeIdentity(query: ScrapeQuery, ctx?: Execution
   };
 }
 
+/** A user-configured Stremio addon URL (with or without `/manifest.json`). */
+function addonFromEnv<P extends 'comet' | 'mediafusion'>(provider: P, url?: string): Array<{ provider: P; baseUrl: string }> {
+  const base = url?.trim().replace(/\/manifest\.json$/i, '').replace(/\/+$/, '');
+  return base && /^https:\/\//i.test(base) ? [{ provider, baseUrl: base }] : [];
+}
+
 /** Query every scraper, filter to matching playable releases, and mark which ones the debrid service has cached. */
 export async function discoverSourceCandidates(
   env: AppBindings,
@@ -662,17 +668,19 @@ export async function discoverSourceCandidates(
   const identity = await resolveEpisodeIdentity(query, ctx);
   const { searchTitles, kitsuTargets } = identity;
 
+  // Torrentio and StremThru work without configuration. The public Comet and MediaFusion instances
+  // refuse unconfigured requests, so they're only used when you set your own configured addon URL.
   const publicStremioScrapers: Array<{
     provider: 'torrentio' | 'comet' | 'mediafusion' | 'stremthru';
     baseUrl: string;
   }> = [
     { provider: 'torrentio', baseUrl: env.TORRENTIO_BASE_URL || 'https://torrentio.strem.fun' },
-    { provider: 'comet', baseUrl: 'https://comet.elfhosted.com' },
-    { provider: 'mediafusion', baseUrl: 'https://mediafusion.elfhosted.com' },
     {
       provider: 'stremthru',
       baseUrl: `https://stremthru.elfhosted.com/stremio/torz/${STREMTHRU_P2P_CONFIG}`,
     },
+    ...addonFromEnv('comet', env.COMET_URL),
+    ...addonFromEnv('mediafusion', env.MEDIAFUSION_URL),
   ];
 
   const scraperTasks: Array<Promise<RawCandidateSource[]>> = [
@@ -711,6 +719,23 @@ export async function discoverSourceCandidates(
         query.mediaType,
       ),
     );
+  }
+
+  // Broad torrent indexes (Knaben covers 1337x, TPB, YTS, EZTV and more) catch releases the
+  // ID-based addons haven't indexed yet, e.g. new movies.
+  if (!query.isAnime && searchTitles.length > 0) {
+    const textQuery = {
+      mediaType: query.mediaType,
+      searchTitles,
+      season: query.season,
+      episode: query.episode,
+      relativeEpisode: query.relativeEpisode,
+      absoluteEpisode: query.absoluteEpisode,
+      episodeName: query.episodeName,
+      title: query.title,
+      isAnime: false,
+    };
+    scraperTasks.push(queryKnabenApi(textQuery), queryTorrentsCsvApi(textQuery));
   }
 
   if (query.isAnime && searchTitles.length > 0) {
@@ -805,40 +830,6 @@ export async function discoverSourceCandidates(
   for (const entry of settled) {
     if (entry.status === 'fulfilled') {
       candidates.push(...entry.value.filter(isPlayableCandidate));
-    }
-  }
-
-  // Fallback text search for released older/missing-IMDb non-anime titles when ID-based scrapers return zero hits
-  // (Skipped for unreleased titles where keyword search mainly returns trailer clips & executable bait)
-  if (!query.isAnime && !query.isUnreleased && candidates.length === 0 && searchTitles.length > 0) {
-    const fallbackSettled = await Promise.allSettled([
-      queryKnabenApi({
-        mediaType: query.mediaType,
-        searchTitles,
-        season: query.season,
-        episode: query.episode,
-        relativeEpisode: query.relativeEpisode,
-        absoluteEpisode: query.absoluteEpisode,
-        episodeName: query.episodeName,
-        title: query.title,
-        isAnime: false,
-      }),
-      queryTorrentsCsvApi({
-        mediaType: query.mediaType,
-        searchTitles,
-        season: query.season,
-        episode: query.episode,
-        relativeEpisode: query.relativeEpisode,
-        absoluteEpisode: query.absoluteEpisode,
-        episodeName: query.episodeName,
-        title: query.title,
-        isAnime: false,
-      }),
-    ]);
-    for (const entry of fallbackSettled) {
-      if (entry.status === 'fulfilled') {
-        candidates.push(...entry.value.filter(isPlayableCandidate));
-      }
     }
   }
 
