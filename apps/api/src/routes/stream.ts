@@ -1,0 +1,320 @@
+import { Hono } from 'hono';
+import {
+  audioLanguagesForTitle,
+  type MediaDetails,
+  type SeasonDetails,
+  type StreamResolveReadyResponse,
+  type StreamResolveRequest,
+} from '@arrflix/shared';
+import { resolveEpisodeNumbering } from '../lib/anime';
+import { getExecutionContextSafe } from '../lib/edgeCache';
+import { resolveRequestedProfileKidsMode } from '../lib/profilePin';
+import { discoverRankedSources } from '../lib/scraper';
+import { getMediaDetails, getSeasonDetails, KidsRestrictedError } from '../lib/tmdb';
+import { tryGetDebridProvider } from '../lib/debrid';
+import { findLibraryMatch, isJellyfinConfigured, libraryPlaybackUrl, libraryStreamSource } from '../lib/library/jellyfin';
+import { activeRequestProvider } from '../lib/library/requests';
+import { fetchAndRewriteHlsManifest } from '../lib/debrid/torbox';
+import {
+  getDownloadProgressAndMaybeResolve,
+  markActiveWatchHash,
+  resolveOrQueueSource,
+} from '../lib/streamResolver';
+import { requireActiveUser } from '../middleware/auth';
+import type { AppEnv } from '../types';
+
+export const streamRoutes = new Hono<AppEnv>();
+
+streamRoutes.use('/stream/*', requireActiveUser);
+
+streamRoutes.post('/stream/resolve', async (c) => {
+  const user = c.get('user')!;
+  const body = await c.req.json<StreamResolveRequest>().catch(() => null);
+  if (
+    !body ||
+    !Number.isInteger(body.tmdbId) ||
+    body.tmdbId <= 0 ||
+    (body.mediaType !== 'movie' && body.mediaType !== 'tv')
+  ) {
+    return c.json({ error: 'Invalid stream resolution request.', code: 'INVALID_INPUT' }, 400);
+  }
+
+  if (
+    body.mediaType === 'tv' &&
+    (!Number.isInteger(body.season) || body.season! < 0 || !Number.isInteger(body.episode) || body.episode! <= 0)
+  ) {
+    return c.json(
+      { error: 'TV stream resolution requires valid season and episode numbers.', code: 'INVALID_INPUT' },
+      400,
+    );
+  }
+
+  const provider = tryGetDebridProvider(c.env);
+  const libraryEnabled = isJellyfinConfigured(c.env);
+  if (!provider && !libraryEnabled) {
+    return c.json({ error: 'No media server or debrid service is configured on this server.', code: 'DEBRID_NOT_CONFIGURED' }, 503);
+  }
+
+  const profileMode = await resolveRequestedProfileKidsMode(
+    c.env.DB,
+    user.id,
+    c.req.header('X-Profile-Id') || body.profileId,
+    c.req.header('X-Profile-Unlock'),
+  );
+  if (!profileMode.ok) {
+    return c.json({ error: 'Profile access denied.', code: 'FORBIDDEN' }, 403);
+  }
+
+  let details: MediaDetails | null = null;
+  const ctx = getExecutionContextSafe(c);
+
+  if (profileMode.kidsSafe) {
+    try {
+      details = await getMediaDetails(c.env, body.mediaType, body.tmdbId, true, ctx);
+    } catch (err) {
+      const message =
+        err instanceof KidsRestrictedError
+          ? err.message
+          : 'Unable to verify content rating for this Kids profile.';
+      return c.json({ error: message, code: 'KIDS_RESTRICTED' }, 403);
+    }
+  } else {
+    try {
+      details = await getMediaDetails(c.env, body.mediaType, body.tmdbId, false, ctx);
+    } catch {
+      // Proceed even if TMDB details lookup fails when caller supplied basic metadata
+    }
+  }
+
+  const imdbId = details?.imdbId ?? (typeof body.imdbId === 'string' ? body.imdbId : undefined);
+  const title = details?.title ?? (typeof body.title === 'string' ? body.title : undefined);
+  const resolvedIsAnime = details?.isAnime ?? Boolean(body.isAnime);
+  const year = details?.releaseDate ? Number(details.releaseDate.slice(0, 4)) : body.year;
+  const seasonAirDate = details?.seasons?.find((season) => season.seasonNumber === body.season)?.airDate;
+  const runtimeMinutes = body.mediaType === 'movie' ? details?.runtime : undefined;
+  const isUnreleased = body.mediaType === 'movie' && Boolean(
+    details?.releaseDate && Date.parse(details.releaseDate) > Date.now(),
+  );
+  let seasonDetails: SeasonDetails | null = null;
+  if (
+    body.mediaType === 'tv' &&
+    typeof body.season === 'number' &&
+    (body.season === 0 || (resolvedIsAnime && body.season > 1))
+  ) {
+    try {
+      seasonDetails = await getSeasonDetails(c.env, body.tmdbId, body.season, ctx);
+    } catch {
+      // Fall back safely to season summary metadata when season episodes are unavailable
+    }
+  }
+
+  const matchedEpisode =
+    body.mediaType === 'tv' && typeof body.episode === 'number'
+      ? seasonDetails?.episodes?.find((ep) => ep.episodeNumber === body.episode)
+      : undefined;
+  const episodeName = matchedEpisode?.name?.trim() || body.episodeName?.trim() || undefined;
+  const episodeYear =
+    matchedEpisode?.airDate && /^\d{4}/.test(matchedEpisode.airDate)
+      ? Number(matchedEpisode.airDate.slice(0, 4))
+      : undefined;
+
+  const numbering =
+    body.mediaType === 'tv'
+      ? resolveEpisodeNumbering(
+          details?.seasons,
+          body.season,
+          body.episode,
+          seasonDetails?.episodes,
+        )
+      : { isRolling: false };
+
+  const audioLanguages = audioLanguagesForTitle(profileMode.preferences, details?.originalLanguage, resolvedIsAnime);
+
+  // The owner's own media server wins: instant, full quality, no debrid slot used.
+  if (libraryEnabled) {
+    const match = await findLibraryMatch(c.env, {
+      mediaType: body.mediaType, tmdbId: body.tmdbId, title, season: body.season, episode: body.episode,
+    }).catch((err) => {
+      console.error(JSON.stringify({ message: 'library lookup failed', error: err instanceof Error ? err.message : String(err) }));
+      return null;
+    });
+    const librarySource = match ? libraryStreamSource(match) : null;
+    if (match && librarySource && (!body.preferredSourceId || body.preferredSourceId === librarySource.id)) {
+      return c.json<StreamResolveReadyResponse>({
+        status: 'ready',
+        provider: 'jellyfin',
+        playbackUrl: await libraryPlaybackUrl(c.env, match, audioLanguages),
+        playbackFormat: 'hls',
+        selectedSource: librarySource,
+        alternatives: [],
+        downloadId: match.itemId,
+        fileId: match.mediaSource.Id,
+        mediaType: 'library',
+      });
+    }
+    if (!provider) {
+      const requestable = activeRequestProvider(c.env) !== null;
+      return c.json({
+        error: requestable
+          ? 'This title isn’t in your library yet. Request it from the title page.'
+          : 'This title isn’t in your library.',
+        code: 'NOT_IN_LIBRARY',
+        details: { requestable },
+      }, 404);
+    }
+  }
+  if (!provider) {
+    return c.json({ error: 'No debrid service is configured on this server.', code: 'DEBRID_NOT_CONFIGURED' }, 503);
+  }
+
+  const ranked = await discoverRankedSources(
+    c.env,
+    {
+      tmdbId: body.tmdbId,
+      imdbId,
+      mediaType: body.mediaType,
+      season: body.season,
+      episode: body.episode,
+      relativeEpisode: numbering.relativeEpisode,
+      absoluteEpisode: numbering.absoluteEpisode,
+      episodeName,
+      episodeYear,
+      isRolling: numbering.isRolling,
+      title,
+      originalTitle: details?.originalTitle ?? null,
+      alternativeTitles: details?.alternativeTitles,
+      year,
+      seasonYear: seasonAirDate ? Number(seasonAirDate.slice(0, 4)) : undefined,
+      isAnime: resolvedIsAnime,
+      runtimeMinutes,
+      isUnreleased,
+      originalLanguage: details?.originalLanguage ?? null,
+    },
+    ctx,
+    profileMode.preferences,
+  );
+
+  if (ranked.length === 0) {
+    return c.json(
+      {
+        error: isUnreleased
+          ? 'This title has not been released yet and no playable full streams are available.'
+          : `No sources playable with ${provider.label} were found for this title.`,
+        code: 'NO_SOURCES_FOUND',
+      },
+      404,
+    );
+  }
+
+  const selectedSource =
+    (body.preferredSourceId ? ranked.find((s) => s.id === body.preferredSourceId) : undefined) ??
+    ranked[0]!;
+  const alternatives = ranked.filter((s) => s.id !== selectedSource.id);
+  const clientIp = c.req.header('CF-Connecting-IP') || undefined;
+
+  try {
+    const resolved = await resolveOrQueueSource(c.env, selectedSource, alternatives, {
+      season: body.season,
+      episode: body.episode,
+      relativeEpisode: numbering.relativeEpisode,
+      absoluteEpisode: numbering.absoluteEpisode,
+      episodeName,
+      title,
+      clientIp,
+      preferredAudioIndex: body.preferredAudioIndex,
+      preferredAudioLanguages: audioLanguages,
+      isAnime: resolvedIsAnime,
+      runtimeMinutes,
+      ctx,
+    }, provider);
+    return c.json(resolved);
+  } catch (err) {
+    console.error(
+      JSON.stringify({
+        message: 'stream resolution failed',
+        tmdbId: body.tmdbId,
+        sourceId: selectedSource.id,
+        error: err instanceof Error ? err.message : String(err),
+      }),
+    );
+    return c.json(
+      {
+        error: err instanceof Error ? err.message : `Failed to resolve stream via ${provider.label}.`,
+        code: 'STREAM_RESOLVE_FAILED',
+        details: { alternatives },
+      },
+      502,
+    );
+  }
+});
+
+streamRoutes.get('/stream/status/:downloadId', async (c) => {
+  const downloadId = c.req.param('downloadId');
+  if (!/^[A-Za-z0-9_-]{1,80}$/.test(downloadId)) {
+    return c.json({ error: 'Invalid download ID.', code: 'INVALID_INPUT' }, 400);
+  }
+  const provider = tryGetDebridProvider(c.env);
+  if (!provider) {
+    return c.json({ error: 'No debrid service is configured on this server.', code: 'DEBRID_NOT_CONFIGURED' }, 503);
+  }
+
+  const mediaType = c.req.query('mediaType') === 'usenet' ? 'usenet' : 'torrent';
+  const seasonParam = c.req.query('season');
+  const episodeParam = c.req.query('episode');
+  const season = seasonParam !== undefined ? Number.parseInt(seasonParam, 10) : undefined;
+  const episode = episodeParam !== undefined ? Number.parseInt(episodeParam, 10) : undefined;
+  const clientIp = c.req.header('CF-Connecting-IP') || undefined;
+
+  try {
+    const status = await getDownloadProgressAndMaybeResolve(c.env, downloadId, mediaType, {
+      season: Number.isFinite(season) ? season : undefined,
+      episode: Number.isFinite(episode) ? episode : undefined,
+      clientIp,
+    }, provider);
+    return status
+      ? c.json(status)
+      : c.json({ error: `${provider.label} download not found.`, code: 'NOT_FOUND' }, 404);
+  } catch (err) {
+    return c.json({
+      error: err instanceof Error && err.message ? err.message : `${provider.label} download status is temporarily unavailable.`,
+      code: 'DEBRID_UNAVAILABLE',
+    }, 503);
+  }
+});
+
+streamRoutes.get('/stream/hls/:manifestId/playlist.m3u8', async (c) => {
+  const manifestId = c.req.param('manifestId').trim();
+  if (!manifestId) {
+    return c.json({ error: 'Invalid manifest ID.', code: 'INVALID_INPUT' }, 400);
+  }
+
+  try {
+    const m3u8 = await fetchAndRewriteHlsManifest(c.env, manifestId);
+    if (!m3u8) {
+      return c.json({ error: 'HLS stream session expired.', code: 'NOT_FOUND' }, 404);
+    }
+    return new Response(m3u8, {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/vnd.apple.mpegurl; charset=utf-8',
+        'Cache-Control': 'no-store',
+      },
+    });
+  } catch (err) {
+    return c.json(
+      {
+        error: err instanceof Error ? err.message : 'Failed to load HLS manifest.',
+        code: 'HLS_MANIFEST_ERROR',
+      },
+      502,
+    );
+  }
+});
+
+streamRoutes.post('/stream/heartbeat', async (c) => {
+  const body = await c.req.json<{ infoHash?: string }>().catch(() => ({}) as { infoHash?: string });
+  if (body.infoHash) {
+    await markActiveWatchHash(c.env.CACHE, body.infoHash);
+  }
+  return c.json({ ok: true });
+});

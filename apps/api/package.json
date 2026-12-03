@@ -1,0 +1,27 @@
+{
+  "name": "@arrflix/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node -e \"require('node:fs').mkdirSync('../web/dist',{recursive:true})\" && wrangler dev --port 8787",
+    "deploy": "wrangler deploy",
+    "build:check": "wrangler deploy --dry-run --outdir=.wrangler/dry-run",
+    "cf-typegen": "node scripts/typegen.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "db:migrate:local": "wrangler d1 migrations apply arrflix-db --local",
+    "db:migrate:remote": "wrangler d1 migrations apply arrflix-db --remote"
+  },
+  "dependencies": {
+    "@arrflix/shared": "*",
+    "hono": "^4.13.22",
+    "jose": "^6.2.18"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.9.2",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.168.0"
+  }
+}

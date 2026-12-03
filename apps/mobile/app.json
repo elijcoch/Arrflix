@@ -1,0 +1,33 @@
+{
+  "expo": {
+    "name": "Arrflix",
+    "slug": "arrflix",
+    "version": "0.1.0",
+    "scheme": "arrflix",
+    "platforms": ["ios"],
+    "orientation": "default",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#141414",
+    "icon": "../web/public/assets/icon-512.png",
+    "ios": {
+      "bundleIdentifier": "app.arrflix",
+      "supportsTablet": false,
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "plugins": [
+      "expo-router",
+      "expo-image",
+      ["expo-secure-store", { "configureAndroidBackup": false, "faceIDPermission": false }],
+      ["expo-splash-screen", {
+        "image": "../web/public/assets/splashscreen.png",
+        "imageWidth": 240,
+        "resizeMode": "contain",
+        "backgroundColor": "#141414"
+      }],
+      ["expo-screen-orientation", { "initialOrientation": "PORTRAIT_UP" }],
+      ["expo-video", { "supportsBackgroundPlayback": true, "supportsPictureInPicture": true }]
+    ]
+  }
+}

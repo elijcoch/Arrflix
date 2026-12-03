@@ -1,0 +1,34 @@
+# Local development secrets for `wrangler dev`. Copy to `.dev.vars` (never commit `.dev.vars`).
+# Production values are set with `npx wrangler secret put <NAME>` — see README → Configuration.
+
+# --- Required ---------------------------------------------------------------
+# The owner's sign-in email. This account becomes the admin and invites everyone else.
+OWNER_EMAIL=you@example.com
+# TMDB API key (v3) or read access token (v4): https://www.themoviedb.org/settings/api
+TMDB_API_KEY=your_tmdb_api_key
+
+# --- Debrid service (set at least one) --------------------------------------
+# With several keys, DEBRID_PROVIDER picks one (torbox | realdebrid | premiumize | alldebrid).
+TORBOX_API_KEY=
+REALDEBRID_API_KEY=
+PREMIUMIZE_API_KEY=
+ALLDEBRID_API_KEY=
+# DEBRID_PROVIDER=torbox
+# Remove debrid downloads older than this many hours (default 48).
+# DEBRID_CLEANUP_TTL_HOURS=48
+
+# --- Subtitles (optional) ---------------------------------------------------
+OPENSUBTITLES_API_KEY=
+SUBDL_API_KEY=
+
+# --- Local development ------------------------------------------------------
+# Signs every local request in as this email (only on localhost / private IPs).
+DEV_USER_EMAIL=you@example.com
+
+# --- Cloudflare Access (optional extra sign-in layer) -----------------------
+# ACCESS_TEAM_DOMAIN=https://your-team.cloudflareaccess.com
+# ACCESS_AUD=your_access_application_aud_tag
+# Automatic Access allowlist sync when inviting/removing users:
+# CF_API_TOKEN=
+# CF_ACCOUNT_ID=
+# CF_ACCESS_APP_ID=

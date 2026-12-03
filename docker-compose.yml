@@ -1,0 +1,15 @@
+# Self-hosted Arrflix. Copy .env.example to .env, fill it in, then: docker compose up -d
+# Open http://<this machine>:8787 (put a reverse proxy with HTTPS in front for use outside your LAN).
+services:
+  arrflix:
+    build: .
+    image: arrflix:latest
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "8787:8787"
+    volumes:
+      - arrflix-data:/data
+
+volumes:
+  arrflix-data:

@@ -1,0 +1,36 @@
+{
+  "name": "arrflix",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev:api": "npm --workspace=@arrflix/api run dev",
+    "dev:web": "npm --workspace=@arrflix/web run dev",
+    "build": "npm --workspace=@arrflix/web run build",
+    "build:api": "npm --workspace=@arrflix/api run build:check",
+    "typecheck": "npm --workspace=@arrflix/shared run typecheck && npm --workspace=@arrflix/api run typecheck && npm --workspace=@arrflix/web run typecheck && npm --workspace=@arrflix/mobile run typecheck",
+    "test": "npm --workspace=@arrflix/api run test",
+    "cf-typegen": "npm --workspace=@arrflix/api run cf-typegen",
+    "db:migrate:local": "npm --workspace=@arrflix/api run db:migrate:local",
+    "db:migrate:remote": "npm --workspace=@arrflix/api run db:migrate:remote",
+    "deploy": "npm run build && npm --workspace=@arrflix/api run deploy && npm run db:migrate:remote"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true,
+    "workerd@1.20261123.1": true
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/elijcoch/arrflix.git"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

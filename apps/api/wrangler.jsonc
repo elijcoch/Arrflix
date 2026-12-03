@@ -1,0 +1,38 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "arrflix",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-25",
+  "compatibility_flags": ["nodejs_compat"],
+  // The web app is served by this same Worker, so the UI and /api share one origin.
+  // Build it first (`npm run build`); `npm run deploy` does both.
+  "assets": {
+    "directory": "../web/dist",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "observability": {
+    "enabled": true,
+    "logs": { "enabled": true, "head_sampling_rate": 1 },
+    "traces": { "enabled": true, "head_sampling_rate": 0.1 }
+  },
+  "vars": {
+    "APP_NAME": "Arrflix",
+    "TMDB_BASE_URL": "https://api.themoviedb.org/3",
+    "TORBOX_BASE_URL": "https://api.torbox.app",
+    "TORRENTIO_BASE_URL": "https://torrentio.strem.fun"
+  },
+  // Secrets (TMDB_API_KEY, OWNER_EMAIL, debrid keys, …) are set with `npx wrangler secret put <NAME>`
+  // or `.dev.vars` locally — see README → Configuration.
+  // Wrangler creates the database and namespace on first deploy when no IDs are given.
+  "d1_databases": [
+    { "binding": "DB", "database_name": "arrflix-db", "migrations_dir": "migrations" }
+  ],
+  "kv_namespaces": [
+    { "binding": "CACHE" }
+  ],
+  // Debrid download cleanup every 6 hours
+  "triggers": {
+    "crons": ["0 */6 * * *"]
+  }
+}

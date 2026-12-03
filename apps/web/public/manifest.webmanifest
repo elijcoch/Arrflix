@@ -1,0 +1,23 @@
+{
+  "id": "/",
+  "name": "Arrflix",
+  "short_name": "Arrflix",
+  "description": "An invite-only streaming library for movies, TV shows, and anime.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#141414",
+  "theme_color": "#141414",
+  "icons": [
+    {
+      "src": "/assets/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/assets/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

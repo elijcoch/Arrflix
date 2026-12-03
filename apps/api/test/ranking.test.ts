@@ -1,0 +1,76 @@
+import { DEFAULT_PLAYBACK_PREFERENCES, normalizePlaybackPreferences } from '@arrflix/shared';
+import { describe, expect, it } from 'vitest';
+import { parseReleaseLanguages, rankStreamSources, type RawCandidateSource } from '../src/lib/ranker';
+
+let counter = 0;
+function candidate(title: string, sizeGb: number, extra: Partial<RawCandidateSource> = {}): RawCandidateSource {
+  counter += 1;
+  return {
+    id: title, provider: 'torrentio', sourceType: 'torrent', title, infoHash: counter.toString(16).padStart(40, '0'),
+    sizeBytes: sizeGb * 1e9, cached: true, seeders: 20, ...extra,
+  };
+}
+
+const movie = { mediaType: 'movie' as const, runtimeMinutes: 110, originalLanguage: 'en' };
+
+describe('release language parsing', () => {
+  it('separates audio tracks from subtitle languages', () => {
+    expect(parseReleaseLanguages('Movie.2019.4K.HDR.2160p.BDRemux Ita Eng x265-NAHOM')).toMatchObject({ audio: ['it', 'en'], subs: [] });
+    expect(parseReleaseLanguages('Movie.2023.BDRip Sub Ita Eng x265-NAHOM')).toMatchObject({ audio: [], subs: ['it', 'en'] });
+    expect(parseReleaseLanguages('Dune 1984 Eng Subs 1080p')).toMatchObject({ audio: [], subs: ['en'] });
+    expect(parseReleaseLanguages('Show.S01E01.E-AC3+AC3.ITA.ENG.SUBS.mkv').audio).toEqual(['it', 'en']);
+    expect(parseReleaseLanguages('The.Thing.1982.BDRemux.2160p.33xRus.5xEng.mkv').audio).toEqual(['ru', 'en']);
+    expect(parseReleaseLanguages('Movie.2023.2160p.BluRay.ENG.JAP.DDP5.1').dual).toBe(true);
+    expect(parseReleaseLanguages('It.2017.1080p.BluRay.x264').audio).toEqual([]);
+  });
+});
+
+describe('preference-aware ranking', () => {
+  it('prefers a streamable 1080p encode over 4K remuxes and Italian-first releases by default', () => {
+    const ranked = rankStreamSources([
+      candidate('The.Thing.1982.4K.HDR.DV.2160p BDRemux Ita Eng Fre x265-NAHOM.mkv', 77),
+      candidate('The.Thing.1982.4K.HDR.2160p.BDRip Ita Eng x265-NAHOM.mkv', 27),
+      candidate('The Thing (1982) (2160p BluRay x265 10bit HDR Tigole).mkv', 12),
+      candidate('The.Thing.1982.REMASTERED.1080p.BluRay.x264.AAC5.0-ShAaNiG.mkv', 6),
+      candidate('The.Thing.1982.1080p.BluRay.x264 ITA ENG AC3-Group.mkv', 6),
+    ], movie);
+    expect(ranked[0]?.title).toContain('ShAaNiG');
+    expect(ranked.findIndex((s) => s.title.includes('ITA ENG'))).toBeGreaterThan(0);
+    expect(ranked.at(-1)?.title).toContain('BDRemux');
+  });
+
+  it('serves 4K to profiles that prefer it, without picking oversized remuxes or DV-only files', () => {
+    const prefs = normalizePlaybackPreferences({ preferredQuality: '2160p' });
+    const ranked = rankStreamSources([
+      candidate('Movie.2024.2160p.UHD.BluRay.REMUX.HDR.HEVC.TrueHD-Group.mkv', 70),
+      candidate('Movie.2024.2160p.WEB-DL.DV.P5.HEVC-Group.mp4', 14),
+      candidate('Movie.2024.2160p.WEB-DL.HDR.x265.DDP5.1-Group.mkv', 14),
+      candidate('Movie.2024.1080p.WEB-DL.x264.AAC-Group.mkv', 5),
+    ], { ...movie, preferences: prefs });
+    expect(ranked[0]?.title).toBe('Movie.2024.2160p.WEB-DL.HDR.x265.DDP5.1-Group.mkv');
+    expect(ranked.findIndex((s) => s.title.includes('DV.P5'))).toBeGreaterThan(1);
+  });
+
+  it('respects the quality cap and penalizes AI-upscaled fakes', () => {
+    const prefs = normalizePlaybackPreferences({ maxQuality: '1080p', preferredQuality: '1080p' });
+    const ranked = rankStreamSources([
+      candidate('Movie.2024.2160p.WEB-DL.x265-Group.mkv', 12),
+      candidate('Movie.2024.1080p.AI.Upscaled.60FPS.x264-Group.mkv', 6),
+      candidate('Movie.2024.720p.WEB-DL.x264.AAC-Group.mkv', 2),
+    ], { ...movie, preferences: prefs });
+    expect(ranked[0]?.quality).toBe('720p');
+    expect(ranked.at(-1)?.quality).toBe('2160p');
+  });
+
+  it('picks original-language audio for viewers who prefer it', () => {
+    const sources = [
+      candidate('Parasite.2019.1080p.BluRay.x264.English.Dub.AAC-Group.mkv', 6),
+      candidate('Parasite.2019.1080p.BluRay.x264.KOR.AAC-Group.mkv', 6),
+    ];
+    const korean = { mediaType: 'movie' as const, runtimeMinutes: 132, originalLanguage: 'ko' };
+    expect(rankStreamSources(sources, korean)[0]?.title).toContain('English');
+    expect(rankStreamSources(sources, {
+      ...korean, preferences: { ...DEFAULT_PLAYBACK_PREFERENCES, preferOriginalAudio: true },
+    })[0]?.title).toContain('KOR');
+  });
+});

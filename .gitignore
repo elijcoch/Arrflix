@@ -1,0 +1,24 @@
+# Dependencies & build artifacts
+node_modules/
+dist/
+build/
+.turbo/
+
+# Cloudflare Wrangler & local secrets
+.wrangler/
+.dev.vars
+.env
+.env.*
+!.env.example
+!.env.production.example
+!.dev.vars.example
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.log
+
+# Local safety snapshots
+arrflix-source-backup-*.tgz
+.dev.vars.typegen
+*.bundle

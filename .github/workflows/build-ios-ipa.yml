@@ -1,0 +1,77 @@
+name: Build unsigned Arrflix iOS IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      server_url:
+        description: 'Optional: your Arrflix address, prefilled on the sign-in screen (e.g. https://stream.example.com)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      CI: '1'
+      EXPO_PUBLIC_ARRFLIX_URL: ${{ inputs.server_url }}
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Install workspace dependencies
+        run: npm ci
+
+      - name: Generate the iOS project
+        working-directory: apps/mobile
+        run: npx expo prebuild --platform ios --clean --no-install
+
+      - name: Install CocoaPods dependencies
+        working-directory: apps/mobile/ios
+        run: pod install
+
+      - name: Archive unsigned device build
+        working-directory: apps/mobile/ios
+        run: |
+          xcodebuild -version
+          xcodebuild archive \
+            -workspace Arrflix.xcworkspace \
+            -scheme Arrflix \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/Arrflix.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Package the IPA
+        shell: bash
+        run: |
+          app="$RUNNER_TEMP/Arrflix.xcarchive/Products/Applications/Arrflix.app"
+          test -f "$app/Info.plist"
+          test -f "$app/main.jsbundle"
+          stage="$(mktemp -d)"
+          mkdir -p "$stage/Payload"
+          ditto "$app" "$stage/Payload/Arrflix.app"
+          ipa="$RUNNER_TEMP/Arrflix-unsigned.ipa"
+          ditto -c -k --norsrc --noextattr --keepParent "$stage/Payload" "$ipa"
+          unzip -tq "$ipa"
+          unzip -p "$ipa" Payload/Arrflix.app/Info.plist > /dev/null
+
+      - name: Upload the unsigned IPA
+        uses: actions/upload-artifact@v6
+        with:
+          name: Arrflix-unsigned
+          path: ${{ runner.temp }}/Arrflix-unsigned.ipa
+          if-no-files-found: error
+          compression-level: 0
