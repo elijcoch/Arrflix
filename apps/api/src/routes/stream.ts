@@ -251,8 +251,19 @@ streamRoutes.post('/stream/resolve', async (c) => {
     }, 404);
   }
 
-  const preferred = body.preferredSourceId ? playable.find((s) => s.id === body.preferredSourceId) : undefined;
-  const attemptOrder = preferred ? [preferred, ...playable.filter((s) => s.id !== preferred.id)] : playable;
+  // Source IDs include the scraper that found the release, and a later search can surface the same
+  // torrent through another one, so fall back to matching the torrent itself.
+  const requestedHash = body.preferredSourceId?.match(/(?:^|_)([a-f0-9]{40})(?:_|$)/i)?.[1]?.toLowerCase();
+  const preferred = body.preferredSourceId
+    ? playable.find((s) => s.id === body.preferredSourceId) ??
+      (requestedHash ? playable.find((s) => s.infoHash?.toLowerCase() === requestedHash) : undefined)
+    : undefined;
+  if (body.preferredSourceId && !preferred) {
+    return c.json({ error: 'That source is no longer available. Pick another one.', code: 'SOURCE_UNAVAILABLE', details: { alternatives: playable } }, 404);
+  }
+  // A source the viewer picked is tried on its own, so a failure is reported instead of silently
+  // playing a different release.
+  const attemptOrder = preferred ? [preferred] : playable;
   const clientIp = c.req.header('CF-Connecting-IP') || undefined;
   const MAX_ATTEMPTS = 3;
   let lastError: unknown;

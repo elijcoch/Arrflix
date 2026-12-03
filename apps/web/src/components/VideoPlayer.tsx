@@ -182,6 +182,8 @@ export function VideoPlayer({
   const [failedSubtitleKeys, setFailedSubtitleKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [failedSourceIds, setFailedSourceIds] = useState<ReadonlySet<string>>(() => new Set());
   const activeSubtitleRef = useRef<SubtitleCandidate | undefined>(undefined);
+  /** The source the viewer chose from the sources menu, while it is being opened. */
+  const userPickedSourceRef = useRef<string | null>(null);
   const externalSubtitleRef = useRef<HTMLTrackElement>(null);
   const [hlsAudioTracks, setHlsAudioTracks] = useState<HlsTrackItem[]>([]);
   const [activeHlsAudio, setActiveHlsAudio] = useState<number>(-1);
@@ -618,6 +620,7 @@ export function VideoPlayer({
         }
 
         selectedSourceIdRef.current = res.selectedSource.id;
+        userPickedSourceRef.current = null;
         setSelectedSource(res.selectedSource);
         setAlternatives(res.alternatives);
         setResolvedTarget(targetKey);
@@ -691,6 +694,14 @@ export function VideoPlayer({
             ? err.message
             : 'Unable to resolve stream.';
         if (retryAudioSwitch.current()) return;
+        // A source the viewer picked by hand: say it failed rather than quietly playing another one.
+        if (preferredSourceId && userPickedSourceRef.current === preferredSourceId) {
+          userPickedSourceRef.current = null;
+          triedSourceIdsRef.current.add(preferredSourceId);
+          lastErrorRef.current = `That source couldn’t be played. ${msg}`;
+          failToErrorScreen();
+          return;
+        }
         handleSourceFailure(msg, preferredSourceId);
       }
     },
@@ -2184,7 +2195,10 @@ export function VideoPlayer({
                           onClick={() => {
                             setOpenMenu(null);
                             sourcesButtonRef.current?.focus();
-                            if (!active) void resolveStream(src.id, undefined, videoRef.current?.currentTime ?? lastPosition.current);
+                            if (!active) {
+                              userPickedSourceRef.current = src.id;
+                              void resolveStream(src.id, undefined, videoRef.current?.currentTime ?? lastPosition.current);
+                            }
                           }}
                           className={`flex min-h-11 w-full items-start justify-between gap-2 rounded border px-3 py-2 text-left text-xs transition ${
                             active
