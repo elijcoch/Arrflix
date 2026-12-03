@@ -112,6 +112,32 @@ export function parseReleaseLanguages(label: string): ReleaseLanguages {
   return { audio, subs, multi, dual: dual || (audio.includes('en') && audio.includes('ja')) };
 }
 
+/**
+ * Words that only show up when a release (or its episode title) is written in that language.
+ * Ambiguous short words shared with English or each other ("a", "on", "la", "de") are left out.
+ */
+const TITLE_LANGUAGE_WORDS: Record<string, string[]> = {
+  it: ['il', 'gli', 'della', 'dello', 'delle', 'degli', 'nel', 'nella', 'una', 'uno', 'col', 'sono', 'che', 'addio', 'villaggio', 'episodio', 'stagione', 'ita'],
+  es: ['los', 'las', 'una', 'del', 'por', 'que', 'pueblo', 'episodio', 'temporada', 'adiós', 'adios', 'castellano', 'latino'],
+  fr: ['les', 'des', 'une', 'avec', 'pour', 'dans', 'est', 'village', 'adieu', 'épisode', 'episode', 'saison', 'vostfr', 'vff'],
+  de: ['der', 'die', 'das', 'und', 'mit', 'ein', 'eine', 'von', 'zum', 'dorf', 'folge', 'staffel', 'abschied', 'german'],
+  pt: ['os', 'um', 'uma', 'com', 'para', 'aldeia', 'episódio', 'temporada', 'adeus', 'dublado', 'legendado'],
+};
+
+/**
+ * Guess the language a release title is written in (beyond the standard English scene format),
+ * from words that are distinctive to one language. Returns null for English or unclear titles.
+ */
+export function detectTitleLanguage(label: string): string | null {
+  const words = new Set(label.toLowerCase().split(/[^a-zà-ÿ]+/).filter(Boolean));
+  let best: { lang: string; hits: number } | null = null;
+  for (const [lang, list] of Object.entries(TITLE_LANGUAGE_WORDS)) {
+    const hits = list.filter((word) => words.has(word)).length;
+    if (hits >= 2 && (!best || hits > best.hits)) best = { lang, hits };
+  }
+  return best?.lang ?? null;
+}
+
 /** Coarse audio profile kept for display and anime ranking. */
 export function parseAudioProfile(title: string): StreamAudioProfile {
   const langs = parseReleaseLanguages(title);
@@ -255,6 +281,12 @@ export function scoreStreamCandidate(
   score += audioCodecWeights[audioCodec];
 
   score += audioLanguageScore(languages, wanted, options);
+  // A title written in another language (e.g. an Italian episode name) usually means that language's
+  // audio or subtitles come first, even when the release is labeled "MultiLang".
+  const titleLanguage = detectTitleLanguage(combinedLabel);
+  if (titleLanguage && !wanted.includes(titleLanguage) && titleLanguage !== options.originalLanguage?.toLowerCase()) {
+    score -= 5_000;
+  }
   if (options.isAnime) {
     if (MULTI_SUB_PATTERN.test(combinedLabel)) score += 1_100;
     if (ANIME_RELEASE_GROUP_PATTERN.test(combinedLabel)) score += 1_800;

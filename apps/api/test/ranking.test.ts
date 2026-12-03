@@ -1,6 +1,6 @@
 import { DEFAULT_PLAYBACK_PREFERENCES, normalizePlaybackPreferences } from '@arrflix/shared';
 import { describe, expect, it } from 'vitest';
-import { parseReleaseLanguages, rankStreamSources, type RawCandidateSource } from '../src/lib/ranker';
+import { detectTitleLanguage, parseReleaseLanguages, rankStreamSources, type RawCandidateSource } from '../src/lib/ranker';
 
 let counter = 0;
 function candidate(title: string, sizeGb: number, extra: Partial<RawCandidateSource> = {}): RawCandidateSource {
@@ -72,5 +72,19 @@ describe('preference-aware ranking', () => {
     expect(rankStreamSources(sources, {
       ...korean, preferences: { ...DEFAULT_PLAYBACK_PREFERENCES, preferOriginalAudio: true },
     })[0]?.title).toContain('KOR');
+  });
+
+  it('prefers English-titled anime releases over foreign-language ones for English profiles', () => {
+    expect(detectTitleLanguage('One Piece (2000) s01e44 Una Partenza col Sorriso in volto! Addio, villaggio di Coco!')).toBe('it');
+    expect(detectTitleLanguage('One Piece - 0044 - Setting Out with a Smile! Farewell, Hometown Cocoyashi Village!')).toBeNull();
+    expect(detectTitleLanguage('The Office US S02E01 The Dundies 1080p')).toBeNull();
+    const anime = { mediaType: 'tv' as const, isAnime: true, originalLanguage: 'ja' };
+    const ranked = rankStreamSources([
+      candidate('One Piece (2000) s01e44 Una Partenza col Sorriso in volto! Addio, villaggio di Coco! [Mkv - 1080p H264 - MultiLang Aac 2.0 - MultiSubs] [Restored].mkv', 0.6),
+      candidate('[Erai-raws] One Piece - 044 [1080p].mkv', 0.5),
+    ], anime);
+    expect(ranked[0]?.title).toContain('Erai-raws');
+    expect(rankStreamSources(ranked, { ...anime, preferences: { ...DEFAULT_PLAYBACK_PREFERENCES, audioLanguages: ['it'] } })[0]?.title)
+      .toContain('Una Partenza');
   });
 });
