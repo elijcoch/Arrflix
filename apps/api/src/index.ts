@@ -3,6 +3,7 @@ import { cors } from 'hono/cors';
 import { runDebridCleanup } from './lib/debridAdmin';
 import { authMiddleware } from './middleware/auth';
 import { adminRoutes } from './routes/admin';
+import { castMediaRoutes } from './routes/castMedia';
 import { authRoutes } from './routes/auth';
 import { historyRoutes } from './routes/history';
 import { inviteClaimRoutes } from './routes/inviteClaim';
@@ -16,6 +17,8 @@ import { tmdbRoutes } from './routes/tmdb';
 import type { AppEnv } from './types';
 
 export const app = new Hono<AppEnv>();
+
+app.route('/', castMediaRoutes);
 
 app.use('/api/*', async (c, next) => {
   const allowedOrigin = c.env.ALLOWED_ORIGIN?.trim();

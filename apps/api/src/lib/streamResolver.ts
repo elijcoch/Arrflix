@@ -43,6 +43,8 @@ export interface ResolveOptions {
   preferredAudioLanguages?: string[];
   isAnime?: boolean;
   runtimeMinutes?: number | null;
+  /** Ask for the direct file link instead of transcoded HLS. */
+  directPlayback?: boolean;
   /** Other labels for the same episode, and other arcs' names, from `resolveEpisodeIdentity`. */
   alternateEpisodes?: Array<[number, number]>;
   otherArcPhrases?: string[][];
@@ -202,6 +204,7 @@ async function resolveOrQueueSourceOnce(
     preferredAudioLanguages: options.preferredAudioLanguages,
     isTv,
     runtimeMinutes: options.runtimeMinutes,
+    directPlayback: options.directPlayback,
   });
 
   return {

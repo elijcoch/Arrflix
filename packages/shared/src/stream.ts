@@ -126,12 +126,16 @@ export interface StreamResolveRequest {
   year?: number | null;
   /** The viewer explicitly started a search for an upcoming title. */
   searchEarly?: boolean;
+  /** Ask for the source's direct file link instead of transcoded HLS (fallback when HLS segments fail). */
+  directPlayback?: boolean;
 }
 
 export interface StreamResolveReadyResponse {
   status: 'ready';
   playbackUrl: string;
   playbackFormat: PlaybackFormat;
+  /** Temporary receiver URL for streams that otherwise require the browser session. */
+  castPlaybackUrl?: string;
   selectedSource: StreamSource;
   alternatives: StreamSource[];
   provider: PlaybackBackendId;
@@ -171,6 +175,7 @@ export interface DownloadStatus {
   ready: boolean;
   playbackUrl?: string | null;
   playbackFormat?: PlaybackFormat | null;
+  castPlaybackUrl?: string;
   fileId?: string | null;
   audioTracks?: StreamAudioTrack[];
   selectedAudioIndex?: number;

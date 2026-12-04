@@ -1,32 +1,45 @@
-// Google Cast Web Sender SDK & Safari AirPlay helpers
+﻿interface CastMediaStatus {
+  media: { contentId: string } | null;
+  playerState: string;
+  idleReason?: string;
+  addUpdateListener(listener: (alive: boolean) => void): void;
+  removeUpdateListener(listener: (alive: boolean) => void): void;
+}
+
+interface CastSession {
+  getMediaSession(): CastMediaStatus | null;
+  loadMedia(request: unknown): Promise<void>;
+}
+
+interface CastContext {
+  setOptions(options: { receiverApplicationId: string; autoJoinPolicy: string }): void;
+  requestSession(): Promise<void>;
+  getCastState(): string;
+  getCurrentSession(): CastSession | null;
+  addEventListener(type: string, listener: () => void): void;
+  removeEventListener(type: string, listener: () => void): void;
+}
 
 declare global {
   interface Window {
     __onGCastApiAvailable?: (isAvailable: boolean) => void;
     cast?: {
       framework: {
-        CastContext: {
-          getInstance(): {
-            setOptions(opts: { receiverApplicationId: string; autoJoinPolicy: string }): void;
-            requestSession(): Promise<void>;
-            getCurrentSession(): {
-              loadMedia(req: unknown): Promise<void>;
-            } | null;
-          };
-        };
-        CastContextEventType: {
-          SESSION_STATE_CHANGED: string;
-        };
+        CastContext: { getInstance(): CastContext };
+        CastContextEventType: { SESSION_STATE_CHANGED: string };
       };
     };
     chrome?: {
       cast?: {
+        isAvailable: boolean;
         AutoJoinPolicy: { ORIGIN_SCOPED: string };
         media: {
           DEFAULT_MEDIA_RECEIVER_APP_ID: string;
           MediaInfo: new (contentId: string, contentType: string) => {
             metadata: unknown;
             streamType: string;
+            hlsSegmentFormat?: string;
+            hlsVideoSegmentFormat?: string;
           };
           GenericMediaMetadata: new () => {
             title: string;
@@ -38,6 +51,8 @@ declare global {
             autoplay: boolean;
           };
           StreamType: { BUFFERED: string };
+          HlsSegmentFormat: { FMP4: string };
+          HlsVideoSegmentFormat: { FMP4: string };
         };
       };
     };
@@ -49,100 +64,240 @@ export interface WebKitVideoElement extends HTMLVideoElement {
   webkitCurrentPlaybackTargetIsWireless?: boolean;
 }
 
-let castLoaderPromise: Promise<boolean> | null = null;
+let castContext: CastContext | null = null;
+let castLoader: Promise<CastContext | null> | null = null;
 
-/** Check whether the current Safari/WebKit browser supports native AirPlay target picking. */
 export function isAirPlaySupported(videoEl: HTMLVideoElement | null): boolean {
-  if (!videoEl) return false;
-  return typeof (videoEl as WebKitVideoElement).webkitShowPlaybackTargetPicker === 'function';
+  return typeof (videoEl as WebKitVideoElement | null)?.webkitShowPlaybackTargetPicker === 'function';
 }
 
-/** Lazily load Google Cast Web Sender SDK once when casting is requested or mounted. */
-export function ensureGoogleCastSdk(): Promise<boolean> {
-  if (typeof window === 'undefined') return Promise.resolve(false);
-  if (window.cast?.framework && window.chrome?.cast) {
-    return Promise.resolve(true);
-  }
-  if (castLoaderPromise) {
-    return castLoaderPromise;
-  }
+function initializeCast(): CastContext | null {
+  const framework = window.cast?.framework;
+  const sdk = window.chrome?.cast;
+  if (!framework || !sdk?.isAvailable) return null;
+  const context = framework.CastContext.getInstance();
+  context.setOptions({
+    receiverApplicationId: sdk.media.DEFAULT_MEDIA_RECEIVER_APP_ID,
+    autoJoinPolicy: sdk.AutoJoinPolicy.ORIGIN_SCOPED,
+  });
+  return context;
+}
 
-  castLoaderPromise = new Promise<boolean>((resolve) => {
-    const existing = document.querySelector<HTMLScriptElement>(
-      'script[data-arrflix-cast-sdk="true"]',
-    );
+/** Preload discovery and allow retry after an SDK load failure. */
+export function ensureGoogleCastSdk(): Promise<CastContext | null> {
+  if (!window.isSecureContext) return Promise.resolve(null);
+  if (castContext) return Promise.resolve(castContext);
+  if (castLoader) return castLoader;
+
+  castLoader = new Promise<CastContext | null>((resolve) => {
+    const existing = initializeCast();
     if (existing) {
-      window.setTimeout(() => resolve(Boolean(window.cast?.framework)), 1500);
+      resolve(existing);
       return;
     }
 
-    const timeout = window.setTimeout(() => resolve(false), 4500);
-
-    window.__onGCastApiAvailable = (isAvailable: boolean) => {
-      window.clearTimeout(timeout);
-      if (isAvailable && window.cast?.framework && window.chrome?.cast) {
-        try {
-          window.cast.framework.CastContext.getInstance().setOptions({
-            receiverApplicationId: window.chrome.cast.media.DEFAULT_MEDIA_RECEIVER_APP_ID,
-            autoJoinPolicy: window.chrome.cast.AutoJoinPolicy.ORIGIN_SCOPED,
-          });
-          resolve(true);
-          return;
-        } catch {
-          resolve(false);
-          return;
-        }
-      }
-      resolve(false);
-    };
-
     const script = document.createElement('script');
+    const finish = (context: CastContext | null) => {
+      window.clearTimeout(timeout);
+      if (!context) script.remove();
+      if (window.__onGCastApiAvailable === onAvailable) delete window.__onGCastApiAvailable;
+      resolve(context);
+    };
+    const onAvailable = (available: boolean) => {
+      try {
+        finish(available ? initializeCast() : null);
+      } catch {
+        finish(null);
+      }
+    };
+    const timeout = window.setTimeout(() => finish(null), 10_000);
+    window.__onGCastApiAvailable = onAvailable;
     script.src = 'https://www.gstatic.com/cv/js/sender/v1/cast_sender.js?loadCastFramework=1';
     script.async = true;
-    script.dataset.arrflixCastSdk = 'true';
-    script.onerror = () => {
-      window.clearTimeout(timeout);
-      resolve(false);
-    };
+    script.onerror = () => finish(null);
     document.head.appendChild(script);
+  }).then((context) => {
+    castContext = context;
+    return context;
+  }).finally(() => {
+    castLoader = null;
   });
-
-  return castLoaderPromise;
+  return castLoader;
 }
 
-/** Launch a Chromecast session and load the direct/HLS playback URL onto the receiver. */
+function errorCode(error: unknown) {
+  if (typeof error === 'string') return error;
+  if (error && typeof error === 'object' && 'code' in error) return error.code;
+  return undefined;
+}
+
+async function openCastPicker(context: CastContext) {
+  try {
+    await context.requestSession();
+  } catch (error) {
+    switch (errorCode(error)) {
+      case 'cancel':
+        return false;
+      case 'receiver_unavailable':
+        throw new Error('No Google Cast devices found. Check that your TV is on and on the same Wi-Fi as this device.');
+      case 'timeout':
+        throw new Error('The TV took too long to connect. Try casting again.');
+      default:
+        throw new Error('Could not connect to the TV. Try casting again.');
+    }
+  }
+  return true;
+}
+
+function getConnectedSession(context: CastContext) {
+  return context.getCastState() === 'CONNECTED' ? context.getCurrentSession() : null;
+}
+
+function waitForCastSession(context: CastContext, eventType: string, signal: AbortSignal) {
+  return new Promise<CastSession>((resolve, reject) => {
+    const cleanup = () => {
+      window.clearTimeout(timeout);
+      context.removeEventListener(eventType, check);
+      signal.removeEventListener('abort', onAbort);
+    };
+    const onAbort = () => {
+      cleanup();
+      reject(signal.reason);
+    };
+    const check = () => {
+      const session = getConnectedSession(context);
+      if (session) {
+        cleanup();
+        resolve(session);
+      }
+    };
+    const timeout = window.setTimeout(() => {
+      cleanup();
+      reject(new Error('The TV did not finish connecting. Open Cast and choose the TV again.'));
+    }, 12_000);
+    context.addEventListener(eventType, check);
+    signal.addEventListener('abort', onAbort, { once: true });
+    if (signal.aborted) onAbort();
+    else check();
+  });
+}
+
+function loadReceiverMedia(context: CastContext, session: CastSession, request: unknown, url: string, signal: AbortSignal) {
+  return new Promise<CastMediaStatus>((resolve, reject) => {
+    const cleanup = () => {
+      window.clearInterval(interval);
+      window.clearTimeout(timeout);
+      signal.removeEventListener('abort', onAbort);
+    };
+    const fail = (error: Error) => {
+      cleanup();
+      reject(error);
+    };
+    const onAbort = () => {
+      cleanup();
+      reject(signal.reason);
+    };
+    let loaded = false;
+    const check = () => {
+      if (getConnectedSession(context) !== session) {
+        fail(new Error('The TV disconnected before playback started.'));
+        return;
+      }
+      if (!loaded) return;
+      const media = session.getMediaSession();
+      if (media?.media?.contentId !== url) return;
+      if (media.playerState === 'PLAYING') {
+        cleanup();
+        resolve(media);
+      }
+      else if (media.playerState === 'IDLE' && media.idleReason === 'ERROR') {
+        fail(new Error('The TV could not play this stream. Try another source.'));
+      }
+    };
+    const interval = window.setInterval(check, 250);
+    const timeout = window.setTimeout(() => fail(new Error('The TV connected, but playback did not start. Try another source.')), 30_000);
+    signal.addEventListener('abort', onAbort, { once: true });
+    if (signal.aborted) {
+      onAbort();
+      return;
+    }
+    void Promise.resolve().then(() => {
+      signal.throwIfAborted();
+      return session.loadMedia(request);
+    }).then(() => {
+      loaded = true;
+      if (!signal.aborted) check();
+    }, () => fail(new Error('The TV could not load this stream. Try another source.')));
+  });
+}
+
 export async function castMediaUrl(params: {
   url: string;
-  format: 'hls' | 'direct';
+  contentType: string;
+  fragments?: { video: boolean; audio: boolean };
   title: string;
   subtitle?: string;
   posterUrl?: string | null;
-  currentTime?: number;
-}): Promise<void> {
-  const ready = await ensureGoogleCastSdk();
-  if (!ready || !window.cast?.framework || !window.chrome?.cast) {
-    throw new Error('Google Cast is only supported in Chromium-based browsers on HTTPS/localhost.');
+  getCurrentTime: () => number;
+  signal: AbortSignal;
+  onLoading: () => void;
+  onStopped: (failed: boolean) => void;
+}): Promise<(() => void) | null> {
+  const context = castContext;
+  if (!context) {
+    const ready = await ensureGoogleCastSdk().catch(() => null);
+    if (ready) throw new Error('Cast is ready. Select Cast again to choose your TV.');
+    throw new Error('Google Cast is unavailable in this browser. Open Arrflix in Chrome over HTTPS.');
   }
-
-  const context = window.cast.framework.CastContext.getInstance();
-  await context.requestSession();
-  const session = context.getCurrentSession();
+  const framework = window.cast?.framework;
+  const sdk = window.chrome?.cast;
+  if (!framework || !sdk) {
+    throw new Error('Google Cast is unavailable in this browser. Open Arrflix in Chrome over HTTPS.');
+  }
+  params.signal.throwIfAborted();
+  // The device picker must open from the original click. Its promise can settle before the session is ready.
+  let session = getConnectedSession(context);
+  const eventType = framework.CastContextEventType.SESSION_STATE_CHANGED;
   if (!session) {
-    throw new Error('No active Chromecast session.');
+    if (!await openCastPicker(context)) return null;
+    session = await waitForCastSession(context, eventType, params.signal);
   }
+  params.signal.throwIfAborted();
+  params.onLoading();
 
-  const contentType = params.format === 'hls' ? 'application/x-mpegURL' : 'video/mp4';
-  const mediaInfo = new window.chrome.cast.media.MediaInfo(params.url, contentType);
-  mediaInfo.streamType = window.chrome.cast.media.StreamType.BUFFERED;
-
-  const metadata = new window.chrome.cast.media.GenericMediaMetadata();
+  const mediaInfo = new sdk.media.MediaInfo(params.url, params.contentType);
+  mediaInfo.streamType = sdk.media.StreamType.BUFFERED;
+  if (params.fragments?.video) mediaInfo.hlsVideoSegmentFormat = sdk.media.HlsVideoSegmentFormat.FMP4;
+  if (params.fragments?.audio) mediaInfo.hlsSegmentFormat = sdk.media.HlsSegmentFormat.FMP4;
+  const metadata = new sdk.media.GenericMediaMetadata();
   metadata.title = params.title;
   if (params.subtitle) metadata.subtitle = params.subtitle;
   if (params.posterUrl) metadata.images = [{ url: params.posterUrl }];
   mediaInfo.metadata = metadata;
 
-  const loadReq = new window.chrome.cast.media.LoadRequest(mediaInfo);
-  loadReq.autoplay = true;
-  loadReq.currentTime = params.currentTime ?? 0;
-  await session.loadMedia(loadReq);
+  const request = new sdk.media.LoadRequest(mediaInfo);
+  request.autoplay = true;
+  request.currentTime = params.getCurrentTime();
+  const media = await loadReceiverMedia(context, session, request, params.url, params.signal);
+  const unwatch = () => {
+    media.removeUpdateListener(onMediaUpdate);
+    context.removeEventListener(eventType, onSessionUpdate);
+  };
+  const stop = (failed: boolean) => {
+    unwatch();
+    params.onStopped(failed);
+  };
+  const onMediaUpdate = (alive: boolean) => {
+    if (!alive || media.playerState === 'IDLE') stop(media.idleReason === 'ERROR');
+  };
+  const onSessionUpdate = () => {
+    if (getConnectedSession(context) !== session) stop(false);
+  };
+  media.addUpdateListener(onMediaUpdate);
+  context.addEventListener(eventType, onSessionUpdate);
+  return unwatch;
+}
+
+export async function showCastPicker() {
+  if (castContext) await openCastPicker(castContext);
 }

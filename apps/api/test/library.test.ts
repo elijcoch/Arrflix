@@ -80,6 +80,44 @@ describe('media server library', () => {
     expect((await call(forged)).status).toBe(400);
   });
 
+  it('plays a scoped library playlist and ranges on a receiver without an Arrflix session', async () => {
+    mockServices((url, init) => {
+      if (url.pathname === '/Videos/abc123/main.m3u8') {
+        return new Response('#EXTM3U\n/Videos/abc123/hls1/main/0.ts?api_key=jf-secret-key\n');
+      }
+      if (url.pathname === '/Videos/abc123/hls1/main/0.ts') {
+        expect(new Headers(init?.headers).get('Range')).toBe('bytes=0-1');
+        return new Response('ok', { status: 206, headers: { 'Content-Range': 'bytes 0-1/5' } });
+      }
+      return undefined;
+    });
+    const res = await call('/api/stream/resolve', { method: 'POST', body: JSON.stringify({ tmdbId: 603, mediaType: 'movie' }) });
+    const { castPlaybackUrl, playbackUrl } = await res.json<StreamResolveReadyResponse>();
+    expect(castPlaybackUrl).toMatch(/^\/api\/cast\/media\//);
+    const receiver = (path: string, range?: string) => call(path, {
+      headers: { Origin: 'https://www.gstatic.com', ...(range ? { Range: range } : {}) },
+    }, { DEV_USER_EMAIL: undefined, ACCESS_TEAM_DOMAIN: 'access.test', ACCESS_AUD: 'required' });
+
+    expect((await receiver(playbackUrl)).status).toBe(401);
+    const master = await receiver(castPlaybackUrl!);
+    expect(master.status).toBe(200);
+    expect(master.headers.get('Access-Control-Allow-Origin')).toBe('*');
+    expect(master.headers.get('Cache-Control')).toBe('no-store');
+    const variantPath = (await master.text()).split('\n')[2]!;
+    expect(variantPath).not.toContain('jf-secret-key');
+    const variant = await receiver(variantPath);
+    expect(variant.status).toBe(200);
+    const segment = (await variant.text()).split('\n')[1]!;
+    expect(segment).not.toContain('jf-secret-key');
+    const part = await receiver(segment, 'bytes=0-1');
+    expect(part.status).toBe(206);
+    expect(part.headers.get('Content-Range')).toBe('bytes 0-1/5');
+    expect(await part.text()).toBe('ok');
+
+    expect((await receiver(variantPath.replace('abc123.', 'other.'))).status).toBe(404);
+    expect((await receiver(variantPath.replace(/\/\d{10}\./, '/1000000000.'))).status).toBe(404);
+  });
+
   it('explains missing titles when there is no debrid fallback', async () => {
     mockServices((url) => (url.pathname === '/Items' ? Response.json({ Items: [] }) : undefined));
     const res = await call('/api/stream/resolve', { method: 'POST', body: JSON.stringify({ tmdbId: 603, mediaType: 'movie' }) });

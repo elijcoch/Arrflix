@@ -108,6 +108,8 @@ Set these as Worker secrets (`npx wrangler secret put NAME`), in `.env` for Dock
 | `OWNER_PROFILE_NAME` | Name of the owner's first profile (default `Owner`; can be renamed later). |
 | `ALLOWED_ORIGIN` | Public origin used in invite links when it differs from the request origin. |
 
+If Cloudflare Access protects your site and you use Google Cast, create a separate Access application with a Bypass policy scoped to `your-domain/api/cast/media/*`. The receiver uses that path to fetch media without a browser session. Arrflix validates a time-limited signature for the selected stream on every request.
+
 ### Subtitles (optional)
 
 `OPENSUBTITLES_API_KEY` ([OpenSubtitles](https://www.opensubtitles.com/consumers)) and `SUBDL_API_KEY` ([SubDL](https://subdl.com/panel/api)) add external subtitles in each profile's languages.

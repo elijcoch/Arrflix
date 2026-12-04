@@ -8,6 +8,7 @@ import {
   type StreamResolveRequest,
 } from '@arrflix/shared';
 import { labelHasPhrase, resolveEpisodeNumbering } from '../lib/anime';
+import { createCastPlaybackUrl } from '../lib/castPlayback';
 import { getExecutionContextSafe } from '../lib/edgeCache';
 import { resolveRequestedProfileKidsMode } from '../lib/profilePin';
 import { discoverRankedSources, resolveEpisodeIdentity, type ScrapeQuery } from '../lib/scraper';
@@ -16,7 +17,7 @@ import { DebridDownloadFailedError, InvalidVideoSourceError, tryGetDebridProvide
 import { selectBestVideoFile } from '../lib/ranker';
 import { findLibraryMatch, isJellyfinConfigured, libraryPlaybackUrl, libraryStreamSource } from '../lib/library/jellyfin';
 import { activeRequestProvider } from '../lib/library/requests';
-import { fetchAndRewriteHlsManifest, resolveDirectHandle } from '../lib/debrid/torbox';
+import { proxyDirectDownload, proxyHlsManifest } from '../lib/debrid/torbox';
 import {
   getDownloadProgressAndMaybeResolve,
   markActiveWatchHash,
@@ -146,11 +147,13 @@ streamRoutes.post('/stream/resolve', async (c) => {
     });
     const librarySource = match ? libraryStreamSource(match) : null;
     if (match && librarySource && (!body.preferredSourceId || body.preferredSourceId === librarySource.id)) {
+      const playbackUrl = await libraryPlaybackUrl(c.env, match, audioLanguages);
       return c.json<StreamResolveReadyResponse>({
         status: 'ready',
         provider: 'jellyfin',
-        playbackUrl: await libraryPlaybackUrl(c.env, match, audioLanguages),
+        playbackUrl,
         playbackFormat: 'hls',
+        castPlaybackUrl: await createCastPlaybackUrl(c.env, playbackUrl),
         selectedSource: librarySource,
         alternatives: [],
         downloadId: match.itemId,
@@ -290,12 +293,16 @@ streamRoutes.post('/stream/resolve', async (c) => {
         clientIp,
         preferredAudioIndex: body.preferredAudioIndex,
         preferredAudioLanguages: audioLanguages,
+        directPlayback: body.directPlayback === true,
         isAnime: resolvedIsAnime,
         runtimeMinutes,
         alternateEpisodes: identity.aliases,
         otherArcPhrases: identity.otherArcPhrases,
         ctx,
       }, provider);
+      if (resolved.status === 'ready') {
+        resolved.castPlaybackUrl = await createCastPlaybackUrl(c.env, resolved.playbackUrl);
+      }
       return c.json(resolved);
     } catch (err) {
       lastError = err;
@@ -343,9 +350,9 @@ streamRoutes.get('/stream/status/:downloadId', async (c) => {
       episode: Number.isFinite(episode) ? episode : undefined,
       clientIp,
     }, provider);
-    return status
-      ? c.json(status)
-      : c.json({ error: `${provider.label} download not found.`, code: 'NOT_FOUND' }, 404);
+    if (!status) return c.json({ error: `${provider.label} download not found.`, code: 'NOT_FOUND' }, 404);
+    status.castPlaybackUrl = await createCastPlaybackUrl(c.env, status.playbackUrl);
+    return c.json(status);
   } catch (err) {
     if (err instanceof DebridDownloadFailedError) {
       return c.json({ error: `${provider.label} could not finish this download.`, code: DOWNLOAD_FAILED }, 409);
@@ -355,52 +362,9 @@ streamRoutes.get('/stream/status/:downloadId', async (c) => {
 });
 
 /** Relay a direct download whose real URL carries a secret, passing Range requests through for seeking. */
-streamRoutes.get('/stream/direct/:handle', async (c) => {
-  const upstreamUrl = await resolveDirectHandle(c.env.CACHE, c.req.param('handle'));
-  if (!upstreamUrl) return c.json({ error: 'This stream session expired. Start playback again.', code: 'NOT_FOUND' }, 404);
-  const headers = new Headers();
-  const range = c.req.header('Range');
-  if (range && /^bytes=\d*-\d*$/.test(range)) headers.set('Range', range);
-  const upstream = await fetch(upstreamUrl, { headers, redirect: 'follow' });
-  if (!upstream.ok && upstream.status !== 206) {
-    return c.json({ error: `The debrid service couldn't serve this file (${upstream.status}).`, code: 'DEBRID_UNAVAILABLE' }, 502);
-  }
-  const out = new Headers({ 'Cache-Control': 'no-store', 'Accept-Ranges': 'bytes' });
-  for (const name of ['Content-Type', 'Content-Length', 'Content-Range', 'Last-Modified', 'ETag']) {
-    const value = upstream.headers.get(name);
-    if (value) out.set(name, value);
-  }
-  return new Response(upstream.body, { status: upstream.status, headers: out });
-});
+streamRoutes.get('/stream/direct/:handle', (c) => proxyDirectDownload(c.env, c.req.param('handle'), c.req.header('Range')));
 
-streamRoutes.get('/stream/hls/:manifestId/playlist.m3u8', async (c) => {
-  const manifestId = c.req.param('manifestId').trim();
-  if (!manifestId) {
-    return c.json({ error: 'Invalid manifest ID.', code: 'INVALID_INPUT' }, 400);
-  }
-
-  try {
-    const m3u8 = await fetchAndRewriteHlsManifest(c.env, manifestId);
-    if (!m3u8) {
-      return c.json({ error: 'HLS stream session expired.', code: 'NOT_FOUND' }, 404);
-    }
-    return new Response(m3u8, {
-      status: 200,
-      headers: {
-        'Content-Type': 'application/vnd.apple.mpegurl; charset=utf-8',
-        'Cache-Control': 'no-store',
-      },
-    });
-  } catch (err) {
-    return c.json(
-      {
-        error: err instanceof Error ? err.message : 'Failed to load HLS manifest.',
-        code: 'HLS_MANIFEST_ERROR',
-      },
-      502,
-    );
-  }
-});
+streamRoutes.get('/stream/hls/:manifestId/playlist.m3u8', (c) => proxyHlsManifest(c.env, c.req.param('manifestId').trim()));
 
 streamRoutes.post('/stream/heartbeat', async (c) => {
   const body = await c.req.json<{ infoHash?: string }>().catch(() => ({}) as { infoHash?: string });

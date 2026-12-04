@@ -51,6 +51,8 @@ export interface DebridPlaybackOptions {
   preferredAudioLanguages?: string[];
   isTv?: boolean;
   runtimeMinutes?: number | null;
+  /** Skip transcoded HLS and return the provider's direct file link (used when HLS segments fail). */
+  directPlayback?: boolean;
 }
 
 export interface DebridPlayback {

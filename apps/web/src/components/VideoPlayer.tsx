@@ -38,7 +38,7 @@ import {
 } from '@arrflix/shared';
 import { useModalDialog } from '../hooks/useModalDialog';
 import { api, ApiError } from '../lib/api';
-import { castMediaUrl, ensureGoogleCastSdk, isAirPlaySupported, type WebKitVideoElement } from '../lib/cast';
+import { castMediaUrl, ensureGoogleCastSdk, isAirPlaySupported, showCastPicker, type WebKitVideoElement } from '../lib/cast';
 import { formatBytes, formatDurationSeconds, tmdbBackdropUrl } from '../lib/tmdbImages';
 import type { PlayLaunchTarget } from './TitleDetailsModal';
 
@@ -86,6 +86,8 @@ type NativeFullscreenVideo = HTMLVideoElement & {
 // can take well over 10s for anime; cutting a request short aborts it mid-add on the debrid service.
 const AUTO_RETRY_WINDOW_MS = 45_000;
 const ATTEMPT_TIMEOUT_MS = 25_000;
+/** If transcoded HLS has not delivered a single segment by now, try the release's direct link. */
+const HLS_FIRST_FRAGMENT_TIMEOUT_MS = 20_000;
 const SEARCH_TIMEOUT_MESSAGE = `Unable to find a playable stream within ${AUTO_RETRY_WINDOW_MS / 1000} seconds.`;
 const RETRY_CYCLE_DELAY_MS = 1_500;
 // Debrid downloads usually finish in seconds, so poll often enough for the progress bar to move.
@@ -108,6 +110,8 @@ export function VideoPlayer({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const hlsRef = useRef<Hls | null>(null);
+  const castRequestRef = useRef<AbortController | null>(null);
+  const unwatchCastRef = useRef<(() => void) | null>(null);
   const hideChromeTimerRef = useRef<number | null>(null);
   const activeHashRef = useRef<string | null>(null);
   const resolveRequest = useRef(0);
@@ -133,6 +137,9 @@ export function VideoPlayer({
   const approvedLowQualitySourceIdRef = useRef<string | null>(null);
   const audioSwitchRef = useRef<{ sourceId: string; indices: number[]; position: number } | null>(null);
   const retryAudioSwitch = useRef<() => boolean>(() => false);
+  /** Debrid sources whose transcoded HLS failed; these are re-requested as the direct file link. */
+  const directSourceIdsRef = useRef<Set<string>>(new Set());
+  const tryDirectFallback = useRef<() => boolean>(() => false);
   const hlsAudioSwitchRef = useRef<{ current: number; remaining: number[] } | null>(null);
 
   const [phase, setPhase] = useState<'resolving' | 'downloading' | 'quality-warning' | 'playing' | 'error'>('resolving');
@@ -145,6 +152,7 @@ export function VideoPlayer({
   } | null>(null);
 
   const [playbackUrl, setPlaybackUrl] = useState<string | null>(null);
+  const [castPlaybackUrl, setCastPlaybackUrl] = useState<string | undefined>();
   const [resolvedTarget, setResolvedTarget] = useState<string | null>(null);
   const [playbackFormat, setPlaybackFormat] = useState<PlaybackFormat>('hls');
   const [selectedSource, setSelectedSource] = useState<StreamSource | null>(null);
@@ -178,6 +186,8 @@ export function VideoPlayer({
   // Popover pickers
   const [openMenu, setOpenMenu] = useState<'sources' | 'subs' | null>(null);
   const [castStatus, setCastStatus] = useState<string | null>(null);
+  const [castPending, setCastPending] = useState(false);
+  const [casting, setCasting] = useState(false);
   const [airPlaySupported, setAirPlaySupported] = useState(false);
 
   // Tracks (external + embedded HLS)
@@ -606,6 +616,7 @@ export function VideoPlayer({
             title: target.item.title,
             year: target.item.releaseDate ? Number(target.item.releaseDate.slice(0, 4)) : null,
             searchEarly: target.searchEarly,
+            directPlayback: preferredSourceId ? directSourceIdsRef.current.has(preferredSourceId) : undefined,
           },
           controller.signal,
         );
@@ -642,6 +653,7 @@ export function VideoPlayer({
           setPlaybackFormat(res.playbackFormat);
           setPlaybackFile(res.file ?? null);
           setPlaybackUrl(res.playbackUrl);
+          setCastPlaybackUrl(res.castPlaybackUrl);
           setTorboxAudioTracks(res.audioTracks ?? []);
           setSelectedTorboxAudio(res.selectedAudioIndex ?? 0);
           const warning = assessStreamQualityWarning(res.selectedSource);
@@ -745,6 +757,17 @@ export function VideoPlayer({
     [attemptResolve, clearSearchTimers, failToErrorScreen],
   );
 
+  // TorBox's transcoder sometimes never serves segments (408s). Fall back to the same release's direct
+  // file link once before giving up on the source.
+  tryDirectFallback.current = () => {
+    const sourceId = selectedSourceIdRef.current;
+    if (!sourceId || !selectedSource || selectedSource.sourceType === 'library') return false;
+    if (directSourceIdsRef.current.has(sourceId)) return false;
+    directSourceIdsRef.current.add(sourceId);
+    resolveStream(sourceId, undefined, videoRef.current?.currentTime || lastPosition.current || undefined);
+    return true;
+  };
+
   retryAudioSwitch.current = () => {
     const selection = audioSwitchRef.current;
     if (!selection) return false;
@@ -785,6 +808,7 @@ export function VideoPlayer({
     setSelectedSource(null);
     setAlternatives([]);
     setFailedSourceIds(new Set());
+    directSourceIdsRef.current = new Set();
     setSubtitleLanguage(null);
     setSelectedSubtitleKey(null);
     setSubtitleOffsetSeconds(0);
@@ -808,6 +832,18 @@ export function VideoPlayer({
   }, [clearSearchTimers, resolveStream, target.resumeSeconds]);
 
   useEffect(() => { void ensureGoogleCastSdk().catch(() => {}); }, []);
+
+  useEffect(() => {
+    setCastStatus(null);
+    setCasting(false);
+    setCastPending(false);
+    return () => {
+      castRequestRef.current?.abort();
+      castRequestRef.current = null;
+      unwatchCastRef.current?.();
+      unwatchCastRef.current = null;
+    };
+  }, [playbackUrl, targetKey, phase, profileId]);
 
   // Fetch external subtitles ranked for the active video release
   const activeReleaseLabel = playbackFile?.name || selectedSource?.fileName || selectedSource?.title || null;
@@ -925,6 +961,7 @@ export function VideoPlayer({
           setPlaybackFormat(status.playbackFormat || 'hls');
           setPlaybackFile(status.file ?? null);
           setPlaybackUrl(status.playbackUrl);
+          setCastPlaybackUrl(status.castPlaybackUrl);
           setTorboxAudioTracks(status.audioTracks ?? []);
           setSelectedTorboxAudio(status.selectedAudioIndex ?? 0);
           const currentSrc =
@@ -1057,7 +1094,14 @@ export function VideoPlayer({
         },
       });
       let networkRecoveries = 0;
+      let fragmentBuffered = false;
       hlsRef.current = hls;
+      const firstFragmentTimer = window.setTimeout(() => {
+        if (!active || fragmentBuffered || hlsRef.current !== hls) return;
+        hls.destroy();
+        hlsRef.current = null;
+        if (!tryDirectFallback.current()) handleSourceFailure('The stream never started loading.', undefined, true);
+      }, HLS_FIRST_FRAGMENT_TIMEOUT_MS);
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         setHlsAudioTracks(readHlsTracks(hls.audioTracks));
         setHlsSubTracks(readHlsTracks(hls.subtitleTracks));
@@ -1077,6 +1121,8 @@ export function VideoPlayer({
 
       hls.on(Hls.Events.FRAG_BUFFERED, () => {
         networkRecoveries = 0;
+        fragmentBuffered = true;
+        window.clearTimeout(firstFragmentTimer);
         if (subtitleOffsetRef.current !== 0) {
           syncVisibleSubtitleOffsets();
         }
@@ -1118,7 +1164,9 @@ export function VideoPlayer({
           } else {
             hls.destroy();
             hlsRef.current = null;
+            window.clearTimeout(firstFragmentTimer);
             if (retryAudioSwitch.current()) return;
+            if (!fragmentBuffered && tryDirectFallback.current()) return;
             handleSourceFailure('The stream stopped responding.', undefined, true);
           }
         }
@@ -1131,6 +1179,7 @@ export function VideoPlayer({
         active = false;
         attachedTarget.current = null;
         video.removeEventListener('loadedmetadata', handleMetadata);
+        window.clearTimeout(firstFragmentTimer);
         hls.destroy();
         hlsRef.current = null;
       };
@@ -1401,26 +1450,72 @@ export function VideoPlayer({
   };
 
   const handleCast = async () => {
-    if (!playbackUrl) return;
+    if (!playbackUrl || castRequestRef.current) return;
+    if (casting) {
+      try {
+        await showCastPicker();
+      } catch (err) {
+        setCastStatus(err instanceof Error ? err.message : 'Could not open the Cast menu.');
+      }
+      return;
+    }
+
+    const request = new AbortController();
+    castRequestRef.current = request;
+    setCastPending(true);
     try {
-      setCastStatus('Connecting to Cast…');
-      const absoluteUrl = new URL(playbackUrl, window.location.origin).toString();
-      await castMediaUrl({
-        url: absoluteUrl,
-        format: playbackFormat,
+      const url = new URL(castPlaybackUrl ?? playbackUrl, window.location.origin);
+      if (!castPlaybackUrl && url.origin === window.location.origin && url.pathname.startsWith('/api/stream/')) {
+        throw new Error('This stream needs a new playback link to cast. Reopen the title and try again.');
+      }
+      const extension = /\.(\w+)$/.exec(playbackFile?.name ?? url.pathname)?.[1]?.toLowerCase();
+      if (playbackFormat === 'direct' && extension === 'mkv') {
+        throw new Error('This source is an MKV file. Choose an HLS or MP4 source to play it on your TV.');
+      }
+      const contentType = playbackFormat === 'hls' ? 'application/x-mpegURL' :
+        ({ webm: 'video/webm', ts: 'video/mp2t' } as Record<string, string>)[extension ?? ''] ?? 'video/mp4';
+      const hls = hlsRef.current;
+      const video = Boolean(hls?.latestLevelDetails?.fragments[0]?.initSegment);
+      const selectedAudio = hls?.audioTracks[hls.audioTrack];
+      const audio = selectedAudio?.url ? Boolean(selectedAudio.details?.fragments[0]?.initSegment) : video;
+
+      setCastStatus('Connecting to TV…');
+      const unwatch = await castMediaUrl({
+        url: url.href,
+        contentType,
+        fragments: playbackFormat === 'hls' ? { video, audio } : undefined,
         title: target.item.title,
         subtitle:
           target.season !== undefined && target.episode !== undefined
             ? `S${target.season}:E${target.episode}${target.episodeName ? ` — ${target.episodeName}` : ''}`
             : undefined,
         posterUrl: tmdbBackdropUrl(target.item.backdropPath, 'w780'),
-        currentTime: videoRef.current?.currentTime ?? 0,
+        signal: request.signal,
+        getCurrentTime: () => videoRef.current?.currentTime ?? 0,
+        onLoading: () => setCastStatus('Starting playback on TV…'),
+        onStopped: (failed) => {
+          unwatchCastRef.current = null;
+          setCasting(false);
+          setCastStatus(failed ? 'The TV stopped playing this stream. Try another source.' : null);
+        },
       });
-      videoRef.current?.pause();
-      setCastStatus('Casting to Chromecast');
+      if (request.signal.aborted) {
+        unwatch?.();
+        return;
+      }
+      if (unwatch) {
+        unwatchCastRef.current = unwatch;
+        videoRef.current?.pause();
+        setCasting(true);
+      }
+      setCastStatus(unwatch ? 'Playing on TV' : null);
     } catch (err) {
-      setCastStatus(err instanceof Error ? err.message : 'No Cast receiver available.');
-      window.setTimeout(() => setCastStatus(null), 4000);
+      if (!request.signal.aborted) setCastStatus(err instanceof Error ? err.message : 'Could not start casting.');
+    } finally {
+      if (castRequestRef.current === request) {
+        castRequestRef.current = null;
+        setCastPending(false);
+      }
     }
   };
 
@@ -1428,6 +1523,7 @@ export function VideoPlayer({
   const progressPercent = canSeek ? Math.min(100, (currentTime / duration) * 100) : 0;
   const bufferedPercent = canSeek ? Math.min(100, (bufferedEnd / duration) * 100) : 0;
   const showChrome = chromeVisible || phase !== 'playing' || mediaStatus !== 'ready' || !isPlaying || scrubbing;
+  const showHeader = showChrome || castPending || Boolean(castStatus);
   const untriedAlternatives = alternatives.filter((entry) => !failedSourceIds.has(entry.id));
   const alternateSource = untriedAlternatives.find((entry) => entry.cached) ?? untriedAlternatives[0];
   const tryAlternateSource = (nextSource: StreamSource) => {
@@ -1565,10 +1661,10 @@ export function VideoPlayer({
       {/* Top Overlay Bar */}
       <div
         className={`player-top pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-between gap-2 bg-gradient-to-b from-black/95 via-black/65 to-transparent transition-opacity duration-300 has-[:focus-visible]:opacity-100 ${
-          showChrome ? 'opacity-100' : 'opacity-0'
+          showHeader ? 'opacity-100' : 'opacity-0'
         }`}
       >
-        <div className={`flex min-w-0 items-center gap-2 sm:gap-3 ${showChrome ? 'pointer-events-auto' : ''}`}>
+        <div className={`flex min-w-0 items-center gap-2 sm:gap-3 ${showHeader ? 'pointer-events-auto' : ''}`}>
           <button
             type="button"
             onClick={handleClose}
@@ -1589,7 +1685,7 @@ export function VideoPlayer({
           </div>
         </div>
 
-        <div className={`flex shrink-0 items-center gap-1 sm:gap-2 ${showChrome ? 'pointer-events-auto' : ''}`}>
+        <div className={`flex shrink-0 items-center gap-1 sm:gap-2 ${showHeader ? 'pointer-events-auto' : ''}`}>
           {castStatus && (
             <span role="status" className="max-w-40 rounded bg-black/85 px-2 py-1 text-xs text-white/90">
               {castStatus}
@@ -1605,11 +1701,13 @@ export function VideoPlayer({
               <Airplay className="h-5 w-5" aria-hidden="true" />
             </button>
           )}
-          {playbackUrl && <button
+          {playbackUrl && phase === 'playing' && <button
             type="button"
             onClick={handleCast}
-            aria-label="Cast to Chromecast"
-            className="flex size-11 items-center justify-center rounded-full bg-black/75 text-white transition hover:bg-[#232323]"
+            aria-label={casting ? 'Manage Google Cast' : 'Cast to TV'}
+            aria-pressed={casting}
+            disabled={castPending}
+            className="flex size-11 items-center justify-center rounded-full bg-black/75 text-white transition hover:bg-[#232323] disabled:opacity-50"
           >
             <Cast className="h-5 w-5" aria-hidden="true" />
           </button>}

@@ -8,6 +8,7 @@ import {
   trackLanguageLabel,
 } from '@arrflix/shared';
 import type { AppBindings } from '../../types';
+import { rewriteHlsUris } from '../hls';
 import {
   buildMagnet,
   DEBRID_REQUEST_TIMEOUT_MS,
@@ -365,7 +366,7 @@ export class TorBoxProvider implements DebridProvider {
   async getPlayback(item: DebridItem, fileId: string, options: DebridPlaybackOptions): Promise<DebridPlayback> {
     const isFeatureFilm = !options.isTv && (options.runtimeMinutes == null || options.runtimeMinutes >= 45);
     const preferred = options.preferredAudioLanguages?.length ? options.preferredAudioLanguages : ['en'];
-    try {
+    if (!options.directPlayback) try {
       let created = await this.createStreamWithRetry({ itemId: item.id, fileId, kind: item.kind, audioIndex: options.preferredAudioIndex });
       validateStreamVideo(created?.data, isFeatureFilm);
       const audioTracks = mapAudioTracks(created?.data?.metadata?.audios);
@@ -472,9 +473,26 @@ async function storeDirectHandle(cache: KVNamespace, rawUrl: string): Promise<st
 }
 
 /** The upstream download URL behind a relay handle (it may contain the API key, so it never leaves the Worker). */
-export async function resolveDirectHandle(cache: KVNamespace, handle: string): Promise<string | null> {
+async function resolveDirectHandle(cache: KVNamespace, handle: string): Promise<string | null> {
   if (!/^[0-9a-f-]{36}$/i.test(handle)) return null;
   return cache.get(`direct:${handle}`);
+}
+
+export async function proxyDirectDownload(env: AppBindings, handle: string, range?: string) {
+  const upstreamUrl = await resolveDirectHandle(env.CACHE, handle);
+  if (!upstreamUrl) return Response.json({ error: 'This stream session expired. Start playback again.', code: 'NOT_FOUND' }, { status: 404 });
+  const headers = new Headers();
+  if (range && /^bytes=\d*-\d*$/.test(range)) headers.set('Range', range);
+  const upstream = await fetch(upstreamUrl, { headers, redirect: 'follow' });
+  if (!upstream.ok && upstream.status !== 416) {
+    return Response.json({ error: `The debrid service couldn't serve this file (${upstream.status}).`, code: 'DEBRID_UNAVAILABLE' }, { status: 502 });
+  }
+  const out = new Headers({ 'Cache-Control': 'no-store', 'Accept-Ranges': 'bytes' });
+  for (const name of ['Content-Type', 'Content-Length', 'Content-Range', 'Last-Modified', 'ETag']) {
+    const value = upstream.headers.get(name);
+    if (value) out.set(name, value);
+  }
+  return new Response(upstream.body, { status: upstream.status, headers: out });
 }
 
 async function storeHlsManifestHandle(cache: KVNamespace, rawHlsUrl: string): Promise<string> {
@@ -488,7 +506,7 @@ async function storeHlsManifestHandle(cache: KVNamespace, rawHlsUrl: string): Pr
  * Fetch the small HLS playlist server-side and rewrite relative segment references to absolute
  * CDN URLs, so video bytes never pass through the Worker and the API key never leaves it.
  */
-export async function fetchAndRewriteHlsManifest(env: AppBindings, manifestId: string): Promise<string | null> {
+async function fetchAndRewriteHlsManifest(env: AppBindings, manifestId: string): Promise<string | null> {
   if (!/^[0-9a-f-]{36}$/i.test(manifestId)) return null;
   const stored = await env.CACHE.get<StoredHlsManifest>(`hls:manifest:${manifestId}`, 'json');
   if (!stored?.hlsUrl) return null;
@@ -496,21 +514,30 @@ export async function fetchAndRewriteHlsManifest(env: AppBindings, manifestId: s
   const upstream = await fetch(stored.hlsUrl, { headers: { Accept: 'application/vnd.apple.mpegurl, */*' } });
   if (!upstream.ok) throw new Error(`Upstream HLS playlist failed (${upstream.status})`);
 
-  const text = await upstream.text();
-  const baseObj = new URL(stored.hlsUrl);
-  const cleanDir = `${baseObj.origin}${baseObj.pathname.replace(/[^/]+$/, '')}`;
   const apiKey = env.TORBOX_API_KEY?.trim() || '';
+  return rewriteHlsUris(await upstream.text(), (uri) => {
+    const url = new URL(uri, upstream.url || stored.hlsUrl);
+    for (const [name, value] of [...url.searchParams]) {
+      if (apiKey && value.includes(apiKey)) url.searchParams.delete(name, value);
+    }
+    if (apiKey && decodeURIComponent(url.href).includes(apiKey)) {
+      throw new Error('The upstream playlist includes a private URL.');
+    }
+    return url.href;
+  });
+}
 
-  return text.split(/\r?\n/).map((line) => {
-    const trimmed = line.trim();
-    if (!trimmed) return line;
-    if (trimmed.startsWith('#')) {
-      return trimmed.replace(/URI="([^"]+)"/g, (_match, rawUri: string) =>
-        /^https?:\/\//i.test(rawUri) ? `URI="${rawUri}"` : `URI="${cleanDir}${rawUri.replace(/^\.\//, '')}"`);
+export async function proxyHlsManifest(env: AppBindings, manifestId: string) {
+  try {
+    const playlist = await fetchAndRewriteHlsManifest(env, manifestId);
+    if (playlist) {
+      return new Response(playlist, { headers: {
+        'Content-Type': 'application/vnd.apple.mpegurl; charset=utf-8',
+        'Cache-Control': 'no-store',
+      } });
     }
-    if (/^https?:\/\//i.test(trimmed)) {
-      return apiKey && trimmed.includes(apiKey) ? trimmed.split('?')[0]! : trimmed;
-    }
-    return `${cleanDir}${trimmed.replace(/^\.\//, '')}`;
-  }).join('\n');
+    return Response.json({ error: 'HLS stream session expired.', code: 'NOT_FOUND' }, { status: 404 });
+  } catch {
+    return Response.json({ error: 'Failed to load HLS manifest.', code: 'HLS_MANIFEST_ERROR' }, { status: 502 });
+  }
 }
