@@ -7,7 +7,10 @@ type Handler = (error: unknown, isFatal?: boolean) => void;
 type ErrorUtilsShape = { getGlobalHandler(): Handler; setGlobalHandler(handler: Handler): void };
 
 function describe(error: unknown) {
-  if (error instanceof Error) return `${error.name}: ${error.message}`.slice(0, 600);
+  if (error instanceof Error) {
+    const where = (error.stack ?? '').split('\n').slice(1, 9).map((line) => line.trim()).join('\n');
+    return `${error.name}: ${error.message}${where ? `\n\n${where}` : ''}`.slice(0, 1500);
+  }
   return String(error).slice(0, 600);
 }
 

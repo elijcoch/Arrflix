@@ -23,7 +23,6 @@ function Routes() {
         <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
           {/* The start screen is always reachable: it redirects to sign-in, profiles or Home. */}
           <Stack.Screen name="index" />
-          <Stack.Screen name="+not-found" />
           <Stack.Protected guard={!signedIn}>
             <Stack.Screen name="sign-in" />
           </Stack.Protected>
@@ -56,6 +55,11 @@ export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
         <Text style={text.title} accessibilityRole="header">Something went wrong</Text>
         <Text style={text.body}>Arrflix hit an unexpected error. Try again, and if it keeps happening, send this message to whoever runs your server:</Text>
         <Text selectable style={errorStyles.message}>{error.message || String(error)}</Text>
+        {error.stack ? (
+          <Text selectable style={errorStyles.stack}>
+            {error.stack.split('\n').slice(0, 14).map((line) => line.trim().replace(/\(?(address at )?[^()]*\/([^/()]+)\)?$/, '($2)')).join('\n')}
+          </Text>
+        ) : null}
         <Button label="Try again" variant="light" onPress={() => void retry()} />
       </ScrollView>
     </View>
@@ -66,4 +70,5 @@ const errorStyles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
   content: { flexGrow: 1, justifyContent: 'center', padding: 24, gap: 14 },
   message: { color: colors.muted, fontFamily: 'monospace', fontSize: 13, backgroundColor: colors.panel, padding: 12, borderRadius: 8 },
+  stack: { color: colors.muted, fontFamily: 'monospace', fontSize: 10, lineHeight: 14 },
 });
