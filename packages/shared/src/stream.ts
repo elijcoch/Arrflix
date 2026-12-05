@@ -233,6 +233,26 @@ export function hasTheaterCaptureTags(...labels: Array<string | null | undefined
 }
 
 /** Assess whether a resolved stream should warn the user before playback begins. */
+const CAST_UNFRIENDLY_VIDEO = /\b(hdr|hdr10|hdr10\+|hdr10plus|dv|dovi|dolby[\s._-]?vision|10[\s._-]?bit|hi10p?|12[\s._-]?bit)\b/i;
+const CAST_UNFRIENDLY_AUDIO = /\b(dts|dts[\s._-]?hd|dts[\s._-]?x|truehd|atmos[\s._-]?truehd|flac|pcm|lpcm|opus)\b/i;
+
+/**
+ * Whether a TV (Chromecast or AirPlay) can play this release's file as it is: 8-bit SDR H.264 at up to 1080p
+ * with AAC or Dolby Digital audio, in an MP4/MKV. Such sources cast at full quality and keep working when the
+ * debrid service can't convert the file. Other releases may still cast after conversion, but less reliably.
+ * Library (Jellyfin/Emby) titles always qualify: the media server converts them for the TV.
+ */
+export function isCastable(source: Pick<StreamSource, 'sourceType' | 'title' | 'fileName' | 'quality' | 'videoCodec' | 'audioCodec'>): boolean {
+  if (source.sourceType === 'library') return true;
+  if (source.videoCodec !== 'h264') return false;
+  if (source.quality === '2160p') return false;
+  if (source.audioCodec === 'dts' || source.audioCodec === 'flac') return false;
+  const label = `${source.title} ${source.fileName ?? ''}`;
+  if (CAST_UNFRIENDLY_VIDEO.test(label) || CAST_UNFRIENDLY_AUDIO.test(label)) return false;
+  if (/\.(avi|wmv|flv|ts|m2ts|iso)$/i.test(source.fileName ?? '')) return false;
+  return true;
+}
+
 export function assessStreamQualityWarning(
   source: Pick<StreamSource, 'title' | 'fileName' | 'quality'>,
 ): StreamQualityWarning | null {

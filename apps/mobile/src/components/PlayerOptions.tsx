@@ -1,4 +1,4 @@
-import type { StreamSource } from '@arrflix/shared';
+import { isCastable, type StreamSource } from '@arrflix/shared';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Icon, IconButton, colors, tap, text } from './ui';
@@ -46,6 +46,7 @@ export function sourceSummary(source: StreamSource) {
     source.quality === 'unknown' ? 'Unknown quality' : source.quality,
     source.videoCodec === 'unknown' ? null : source.videoCodec.toUpperCase(),
     source.cached ? 'Ready' : 'Download required',
+    isCastable(source) ? 'Castable' : null,
   ].filter(Boolean).join(' · ');
 }
 

@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import {
   assessStreamQualityWarning,
+  isCastable,
   describeDownloadStage,
   DOWNLOAD_FAILED,
   groupTracksByLanguage,
@@ -2415,6 +2416,15 @@ export function VideoPlayer({
                               <span className="uppercase text-white">{src.quality === 'unknown' ? 'Original quality' : src.quality}</span>
                               {srcWarning?.reason === 'theater_cam' && (
                                 <span className="text-amber-300">CAM / Low quality</span>
+                              )}
+                              {isCastable(src) && (
+                                <span
+                                  className="inline-flex items-center gap-1 text-sky-300"
+                                  title="Plays on Chromecast or AirPlay as-is, at full quality"
+                                >
+                                  <Cast className="h-3 w-3" aria-hidden="true" />
+                                  Castable
+                                </span>
                               )}
                               {src.cached ? (
                                 <span className="text-[#B9EDC5]">Ready to play</span>
