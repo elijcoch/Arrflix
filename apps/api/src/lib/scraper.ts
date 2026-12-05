@@ -259,6 +259,7 @@ const PROVIDER_PRECEDENCE: Record<StreamSource['provider'], number> = {
   torbox_search: 8,
   torrentio: 7,
   stremthru: 6,
+  torrentsdb: 5,
   comet: 5,
   mediafusion: 4,
   subsplease: 4,
@@ -266,6 +267,7 @@ const PROVIDER_PRECEDENCE: Record<StreamSource['provider'], number> = {
   tokyotosho: 2,
   knaben: 2,
   torrentscsv: 1,
+  zilean: 1,
 };
 
 function parseStremioSeeders(labelText: string): number {
@@ -438,7 +440,7 @@ interface AddonHealth {
 }
 
 async function queryPublicStremioAddon(
-  provider: 'torrentio' | 'comet' | 'mediafusion' | 'stremthru',
+  provider: 'torrentio' | 'comet' | 'mediafusion' | 'stremthru' | 'torrentsdb',
   baseUrl: string,
   streamId: string,
   mediaType: MediaType,
@@ -580,18 +582,38 @@ export async function discoverRankedSources(
     resolveEpisodeIdentity(query, ctx),
   ]);
   const arcPhrases = identity.targetArcPhrases;
-  return rankStreamSources(candidates, {
+  const ranked = rankStreamSources(candidates, {
     // When TMDB files a later arc as "season 2", plain "S02E14" may be the original series; prefer arc-named releases.
     bonus: arcPhrases.length
       ? (candidate) => (labelHasPhrase(`${candidate.title} ${candidate.fileName ?? ''}`, arcPhrases) ? 3_000 : 0)
       : undefined,
     isAnime: query.isAnime,
-    limit: 20,
+    limit: RANK_POOL_SIZE,
     preferences,
     runtimeMinutes: query.runtimeMinutes ?? query.episodeRuntimeMinutes,
     originalLanguage: query.originalLanguage,
     mediaType: query.mediaType,
   });
+  return withQualityVariety(ranked, MAX_LISTED_SOURCES);
+}
+
+/** Sources offered to the player: the best overall, plus the best of each quality that missed the cut. */
+const MAX_LISTED_SOURCES = 40;
+const RANK_POOL_SIZE = 200;
+
+/**
+ * Keep the ranked order, but make sure every resolution found (4K, 1080p, 720p, SD) is represented
+ * by its best release, so the source picker offers a real choice instead of 40 near-identical copies.
+ */
+export function withQualityVariety(ranked: StreamSource[], limit: number): StreamSource[] {
+  const listed = ranked.slice(0, limit);
+  const present = new Set(listed.map((source) => source.quality));
+  for (const source of ranked.slice(limit)) {
+    if (present.has(source.quality)) continue;
+    present.add(source.quality);
+    listed.push(source);
+  }
+  return listed;
 }
 
 export interface EpisodeIdentity {
@@ -687,6 +709,74 @@ export function looksLikeNamesakeRelease(query: ScrapeQuery, candidate: RawCandi
   return true;
 }
 
+const DEFAULT_ZILEAN_URL = 'https://zileanfortheweebs.midnightignite.me';
+const DEFAULT_TORRENTSDB_URL = 'https://torrentsdb.com';
+const MAX_ZILEAN_RESULTS = 150;
+
+/** An optional source's base URL: the default unless overridden, or none when set to "off". */
+function optionalSourceUrl(configured: string | undefined, fallback: string): string | null {
+  const value = configured?.trim();
+  if (value && /^(off|false|0|none|disabled)$/i.test(value)) return null;
+  const base = (value || fallback).replace(/\/manifest\.json$/i, '').replace(/\/+$/, '');
+  return /^https:\/\//i.test(base) ? base : null;
+}
+
+interface ZileanTorrent {
+  raw_title?: string;
+  info_hash?: string;
+  size?: string | number;
+  trash?: boolean;
+  adult?: boolean;
+}
+
+/**
+ * Zilean indexes the hashes Debrid Media Manager users have shared, which are usually already cached on
+ * debrid services. It knows nothing about seeders, so these releases matter most when the cache check
+ * finds them ready.
+ */
+async function queryZilean(baseUrl: string, query: ScrapeQuery, health?: AddonHealth): Promise<RawCandidateSource[]> {
+  if (!query.imdbId) return [];
+  const params = new URLSearchParams({ ImdbId: query.imdbId });
+  if (query.mediaType === 'tv') {
+    if (typeof query.season !== 'number' || typeof query.episode !== 'number') return [];
+    params.set('Season', String(query.season));
+    params.set('Episode', String(query.episode));
+  }
+  try {
+    const res = await fetch(`${baseUrl}/dmm/filtered?${params.toString()}`, {
+      headers: { Accept: 'application/json', 'User-Agent': 'Arrflix/1.0' },
+      signal: AbortSignal.timeout(SCRAPER_TIMEOUT_MS),
+    });
+    if (!res.ok) {
+      health?.failed();
+      return [];
+    }
+    const rows = (await res.json()) as ZileanTorrent[];
+    if (!Array.isArray(rows)) return [];
+    return rows.slice(0, MAX_ZILEAN_RESULTS).flatMap((row): RawCandidateSource[] => {
+      const hash = normalizeHash(row.info_hash);
+      const title = row.raw_title?.trim();
+      if (!hash || !title || row.trash || row.adult) return [];
+      return [{
+        id: `zilean_${hash}`,
+        provider: 'zilean',
+        sourceType: 'torrent',
+        title,
+        infoHash: hash,
+        magnetOrLink: null,
+        fileId: null,
+        fileName: null,
+        sizeBytes: Number(row.size || 0),
+        cached: false,
+        seeders: 0,
+      }];
+    });
+  } catch {
+    health?.failed();
+    return [];
+  }
+}
+
 /** A user-configured Stremio addon URL (with or without `/manifest.json`). */
 function addonFromEnv<P extends 'comet' | 'mediafusion'>(provider: P, url?: string): Array<{ provider: P; baseUrl: string }> {
   const base = url?.trim().replace(/\/manifest\.json$/i, '').replace(/\/+$/, '');
@@ -701,7 +791,7 @@ export async function discoverSourceCandidates(
 ): Promise<RawCandidateSource[]> {
   const provider = tryGetDebridProvider(env);
   const cacheKey = [
-    'scrape:v11',
+    'scrape:v12',
     provider?.id ?? 'none',
     query.mediaType,
     query.tmdbId,
@@ -726,8 +816,10 @@ export async function discoverSourceCandidates(
 
   // Torrentio and StremThru work without configuration. The public Comet and MediaFusion instances
   // refuse unconfigured requests, so they're only used when you set your own configured addon URL.
+  const torrentsDbUrl = optionalSourceUrl(env.TORRENTSDB_URL, DEFAULT_TORRENTSDB_URL);
+  const zileanUrl = optionalSourceUrl(env.ZILEAN_URL, DEFAULT_ZILEAN_URL);
   const publicStremioScrapers: Array<{
-    provider: 'torrentio' | 'comet' | 'mediafusion' | 'stremthru';
+    provider: 'torrentio' | 'comet' | 'mediafusion' | 'stremthru' | 'torrentsdb';
     baseUrl: string;
   }> = [
     { provider: 'torrentio', baseUrl: env.TORRENTIO_BASE_URL || 'https://torrentio.strem.fun' },
@@ -735,6 +827,8 @@ export async function discoverSourceCandidates(
       provider: 'stremthru',
       baseUrl: `https://stremthru.elfhosted.com/stremio/torz/${STREMTHRU_P2P_CONFIG}`,
     },
+    // TorrentsDB aggregates YTS, EZTV, 1337x, RARGB, TPB, LimeTorrents and more.
+    ...(torrentsDbUrl ? [{ provider: 'torrentsdb' as const, baseUrl: torrentsDbUrl }] : []),
     ...addonFromEnv('comet', env.COMET_URL),
     ...addonFromEnv('mediafusion', env.MEDIAFUSION_URL),
   ];
@@ -747,6 +841,8 @@ export async function discoverSourceCandidates(
 
   if (query.imdbId) {
     for (const scraper of publicStremioScrapers) {
+      // Anime asks TorrentsDB by Kitsu ID below instead; the Workers subrequest budget is tight there.
+      if (query.isAnime && scraper.provider === 'torrentsdb') continue;
       scraperTasks.push(
         queryPublicStremioAddon(
           scraper.provider,
@@ -759,6 +855,12 @@ export async function discoverSourceCandidates(
         ),
       );
     }
+  }
+
+  // Debrid Media Manager's shared hashes: mostly releases already cached on debrid services.
+  // Anime is left out: its TMDB seasons rarely line up with the IMDb numbering Zilean uses.
+  if (zileanUrl && query.imdbId && !query.isAnime) {
+    scraperTasks.push(queryZilean(zileanUrl, query, health));
   }
 
   // For anime, query Torrentio & StremThru with exact Kitsu IDs (bypasses TMDB-vs-TVDB season drift, e.g. One Piece kitsu:12:1180)
@@ -784,6 +886,12 @@ export async function discoverSourceCandidates(
         health,
       ),
     );
+  }
+  if (torrentsDbUrl && kitsuTargets[0]) {
+    const target = kitsuTargets[0];
+    scraperTasks.push(queryPublicStremioAddon(
+      'torrentsdb', torrentsDbUrl, `kitsu:${target.kitsuId}:${target.episode}`, query.mediaType, undefined, undefined, health,
+    ));
   }
 
   // Broad torrent indexes (Knaben covers 1337x, TPB, YTS, EZTV and more) catch releases the
@@ -890,12 +998,27 @@ export async function discoverSourceCandidates(
     { isAnime: query.isAnime, limit: MAX_CHECKCACHED_HASHES, runtimeMinutes: query.runtimeMinutes, originalLanguage: query.originalLanguage, mediaType: query.mediaType },
   ).map((c) => c.infoHash!);
 
-  const [torrentCache, usenetCache] = provider
+  // A second batch covers releases ranked below the first 100, and the seederless DMM hashes that
+  // ranking leaves out, so a cached copy anywhere in the list is found.
+  const firstTorrentBatch = provider ? uncheckedHashes('torrent') : [];
+  const firstBatch = new Set(firstTorrentBatch);
+  const secondTorrentBatch = provider?.id === 'torbox'
+    ? rankStreamSources(
+        playable
+          .filter((c) => c.sourceType === 'torrent' && !c.cached && c.infoHash && !firstBatch.has(c.infoHash))
+          .map((c) => ({ ...c, seeders: Math.max(c.seeders, 1) })),
+        { isAnime: query.isAnime, limit: MAX_CHECKCACHED_HASHES, runtimeMinutes: query.runtimeMinutes, originalLanguage: query.originalLanguage, mediaType: query.mediaType },
+      ).map((c) => c.infoHash!)
+    : [];
+
+  const [torrentCache, extraTorrentCache, usenetCache] = provider
     ? await Promise.all([
-        provider.checkCached('torrent', uncheckedHashes('torrent')),
+        provider.checkCached('torrent', firstTorrentBatch),
+        secondTorrentBatch.length > 0 ? provider.checkCached('torrent', secondTorrentBatch) : new Set<string>(),
         provider.supportsUsenet ? provider.checkCached('usenet', uncheckedHashes('usenet')) : new Set<string>(),
       ])
-    : [new Set<string>(), new Set<string>()];
+    : [new Set<string>(), new Set<string>(), new Set<string>()];
+  for (const hash of extraTorrentCache) torrentCache.add(hash);
 
   const enriched = playable.map((c) => {
     if (c.cached || !c.infoHash) return c;

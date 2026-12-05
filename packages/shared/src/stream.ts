@@ -16,7 +16,9 @@ export type StreamProvider =
   | 'subsplease'
   | 'tokyotosho'
   | 'knaben'
-  | 'torrentscsv';
+  | 'torrentscsv'
+  | 'torrentsdb'
+  | 'zilean';
 export type PlaybackFormat = 'hls' | 'direct';
 export type DebridProviderId = 'torbox' | 'realdebrid' | 'alldebrid' | 'premiumize';
 export type LibraryProviderId = 'jellyfin';

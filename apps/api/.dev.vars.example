@@ -24,6 +24,9 @@ SUBDL_API_KEY=
 # --- Extra release sources (optional) ---------------------------------------
 # COMET_URL=
 # MEDIAFUSION_URL=
+# Built-in extra sources: your own instance URL, or "off" to skip
+# TORRENTSDB_URL=
+# ZILEAN_URL=
 
 # --- Local development ------------------------------------------------------
 # Signs every local request in as this email (only on localhost / private IPs).

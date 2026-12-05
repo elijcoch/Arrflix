@@ -87,6 +87,18 @@ type NativeFullscreenVideo = HTMLVideoElement & {
 // can take well over 10s for anime; cutting a request short aborts it mid-add on the debrid service.
 const AUTO_RETRY_WINDOW_MS = 45_000;
 const ATTEMPT_TIMEOUT_MS = 25_000;
+
+type SourceFilterId = 'all' | 'ready' | 'castable' | '2160p' | '1080p' | '720p' | 'sd';
+/** Quick filters for the source picker; a filter only shows when at least one source matches it. */
+const SOURCE_FILTERS: Array<{ id: SourceFilterId; label: string; test: (source: StreamSource) => boolean }> = [
+  { id: 'all', label: 'All', test: () => true },
+  { id: 'ready', label: 'Ready', test: (source) => source.cached },
+  { id: 'castable', label: 'Castable', test: (source) => isCastable(source) },
+  { id: '2160p', label: '4K', test: (source) => source.quality === '2160p' },
+  { id: '1080p', label: '1080p', test: (source) => source.quality === '1080p' },
+  { id: '720p', label: '720p', test: (source) => source.quality === '720p' },
+  { id: 'sd', label: 'SD', test: (source) => source.quality === '480p' },
+];
 /** If transcoded HLS has not delivered a single segment by now, try the release's direct link. */
 const HLS_FIRST_FRAGMENT_TIMEOUT_MS = 20_000;
 const SEARCH_TIMEOUT_MESSAGE = `Unable to find a playable stream within ${AUTO_RETRY_WINDOW_MS / 1000} seconds.`;
@@ -400,6 +412,16 @@ export function VideoPlayer({
     }
     return list;
   }, [selectedSource, alternatives]);
+  const [sourceFilter, setSourceFilter] = useState<SourceFilterId>('all');
+  const sourceFilters = useMemo(
+    () => SOURCE_FILTERS.filter((filter) => filter.id === 'all' || allSources.some(filter.test)),
+    [allSources],
+  );
+  const activeSourceFilter = sourceFilters.find((filter) => filter.id === sourceFilter) ?? SOURCE_FILTERS[0]!;
+  const visibleSources = useMemo(
+    () => allSources.filter((source) => source.id === selectedSource?.id || activeSourceFilter.test(source)),
+    [allSources, activeSourceFilter, selectedSource?.id],
+  );
 
   const syncHistory = useCallback(
     (keepalive = false) => {
@@ -2387,9 +2409,29 @@ export function VideoPlayer({
                     <p className="text-xs font-bold uppercase tracking-wider text-[#B3B3B3]">
                       Quality &amp; Sources
                     </p>
+                    <span className="text-xs text-[#B3B3B3]">{visibleSources.length} of {allSources.length}</span>
                   </div>
+                  {sourceFilters.length > 2 && allSources.length > 4 && (
+                    <div className="mb-2 flex flex-wrap gap-1.5" role="group" aria-label="Filter sources">
+                      {sourceFilters.map((filter) => (
+                        <button
+                          key={filter.id}
+                          type="button"
+                          aria-pressed={activeSourceFilter.id === filter.id}
+                          onClick={() => setSourceFilter(filter.id)}
+                          className={`min-h-8 rounded-full border px-3 text-xs font-semibold transition ${
+                            activeSourceFilter.id === filter.id
+                              ? 'border-white bg-white text-black'
+                              : 'border-white/20 text-[#E5E5E5] hover:border-white/50'
+                          }`}
+                        >
+                          {filter.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   <div className="space-y-1.5">
-                    {allSources.map((src) => {
+                    {visibleSources.map((src) => {
                       const active = selectedSource?.id === src.id;
                       const srcWarning = assessStreamQualityWarning(src);
                       return (
@@ -2437,6 +2479,7 @@ export function VideoPlayer({
                               <span className="uppercase">{src.videoCodec}</span>
                               <span className="uppercase">{src.audioProfile}</span>
                               <span>{formatBytes(src.sizeBytes)}</span>
+                              {!src.cached && src.seeders > 0 && <span>{src.seeders} seeds</span>}
                             </div>
                           </div>
                           {active && (

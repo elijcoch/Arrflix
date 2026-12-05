@@ -116,7 +116,7 @@ If Cloudflare Access protects your site and you use Google Cast, create a separa
 
 ### Release sources (optional)
 
-Arrflix searches Torrentio, StremThru, Knaben, Torrents-CSV, TorBox's own search (with TorBox) and, for anime, Nyaa, SubsPlease and TokyoTosho. Releases your debrid service doesn't have yet are added to it and downloaded. The public Comet and MediaFusion instances refuse unconfigured requests; to include them, configure your own and set `COMET_URL` / `MEDIAFUSION_URL` to the addon URL (the part before `/manifest.json`).
+Arrflix searches Torrentio, StremThru, TorrentsDB, Knaben, Torrents-CSV, Zilean (hashes Debrid Media Manager users have cached), TorBox's own search (with TorBox) and, for anime, Nyaa, SubsPlease and TokyoTosho. Set `TORRENTSDB_URL` or `ZILEAN_URL` to use your own instance, or to `off` to skip one. Releases your debrid service doesn't have yet are added to it and downloaded. The public Comet and MediaFusion instances refuse unconfigured requests; to include them, configure your own and set `COMET_URL` / `MEDIAFUSION_URL` to the addon URL (the part before `/manifest.json`).
 
 ## Reaching a local media server
 

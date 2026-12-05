@@ -77,6 +77,11 @@ streamRoutes.post('/stream/resolve', async (c) => {
 
   let details: MediaDetails | null = null;
   const ctx = getExecutionContextSafe(c);
+  // Episode names and air dates sharpen file matching and place anime episodes in the right cour.
+  // Fetched alongside the title details instead of after them.
+  const seasonDetailsPromise: Promise<SeasonDetails | null> = body.mediaType === 'tv' && typeof body.season === 'number'
+    ? getSeasonDetails(c.env, body.tmdbId, body.season, ctx).catch(() => null)
+    : Promise.resolve(null);
 
   if (profileMode.kidsSafe) {
     try {
@@ -105,15 +110,7 @@ streamRoutes.post('/stream/resolve', async (c) => {
   const isUnreleased = body.mediaType === 'movie' && Boolean(
     details?.releaseDate && Date.parse(details.releaseDate) > Date.now(),
   );
-  let seasonDetails: SeasonDetails | null = null;
-  // Episode names and air dates sharpen file matching and place anime episodes in the right cour.
-  if (body.mediaType === 'tv' && typeof body.season === 'number') {
-    try {
-      seasonDetails = await getSeasonDetails(c.env, body.tmdbId, body.season, ctx);
-    } catch {
-      // Fall back safely to season summary metadata when season episodes are unavailable
-    }
-  }
+  const seasonDetails = await seasonDetailsPromise;
 
   const matchedEpisode =
     body.mediaType === 'tv' && typeof body.episode === 'number'

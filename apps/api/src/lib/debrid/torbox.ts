@@ -291,11 +291,13 @@ export class TorBoxProvider implements DebridProvider {
   }
 
   async findByHash(kind: DebridKind, hash: string): Promise<DebridItem | null> {
-    const items = await this.readDownloadLookup<TorBoxRawItem[]>(`${listEndpoint(kind)}?bypass_cache=true&files=true&limit=100`);
+    // Scan the list without file trees (about 14x smaller), then load the one match with its files.
+    const items = await this.readDownloadLookup<TorBoxRawItem[]>(`${listEndpoint(kind)}?bypass_cache=true&files=false&limit=${LIST_PAGE_SIZE}`);
     if (!Array.isArray(items)) throw new Error('TorBox did not return a download list.');
     const target = hash.toLowerCase();
     const raw = items.find((d) => d.hash?.toLowerCase() === target);
-    return raw ? mapItem(raw, kind) : null;
+    if (!raw) return null;
+    return (typeof raw.id === 'number' ? await this.fetchById(kind, raw.id).catch(() => null) : null) ?? mapItem(raw, kind);
   }
 
   private async fetchById(kind: DebridKind, id: number): Promise<DebridItem | null> {
@@ -433,7 +435,8 @@ export class TorBoxProvider implements DebridProvider {
   }
 
   private async listKind(kind: DebridKind): Promise<DebridItem[]> {
-    const res = await fetch(`${this.base}${listEndpoint(kind)}?bypass_cache=true&limit=${LIST_PAGE_SIZE}`, {
+    // Account-wide listings (admin stats, cleanup) never need per-file trees.
+    const res = await fetch(`${this.base}${listEndpoint(kind)}?bypass_cache=true&files=false&limit=${LIST_PAGE_SIZE}`, {
       headers: this.headers(),
       signal: AbortSignal.timeout(DEBRID_REQUEST_TIMEOUT_MS),
     });
@@ -466,9 +469,27 @@ export class TorBoxProvider implements DebridProvider {
 
 const DIRECT_HANDLE_TTL_SECONDS = 6 * 60 * 60;
 
+/**
+ * A relay handle derived from the upstream URL, so resolving the same file again (retries, audio
+ * switches, reopening a title) reuses one KV entry instead of writing a new one each time; the free
+ * plan allows 1,000 KV writes a day. The entry is rewritten once it is past half its lifetime, so a
+ * reused handle never expires mid-stream. The handle is a hash: it reveals nothing about the URL.
+ */
+async function stableHandle(cache: KVNamespace, prefix: string, upstream: string, value: string, ttlSeconds: number): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${prefix}${upstream}`)));
+  const hex = Array.from(digest.slice(0, 16), (byte) => byte.toString(16).padStart(2, '0')).join('');
+  const handle = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+  const key = `${prefix}${handle}`;
+  const existing = await cache.getWithMetadata<{ at?: number }>(key).catch(() => null);
+  const writtenAt = existing?.value ? existing.metadata?.at : undefined;
+  if (!writtenAt || Date.now() - writtenAt > (ttlSeconds * 1000) / 2) {
+    await cache.put(key, value, { expirationTtl: ttlSeconds, metadata: { at: Date.now() } });
+  }
+  return handle;
+}
+
 async function storeDirectHandle(cache: KVNamespace, rawUrl: string): Promise<string> {
-  const handle = crypto.randomUUID();
-  await cache.put(`direct:${handle}`, rawUrl, { expirationTtl: DIRECT_HANDLE_TTL_SECONDS });
+  const handle = await stableHandle(cache, 'direct:', rawUrl, rawUrl, DIRECT_HANDLE_TTL_SECONDS);
   return `/api/stream/direct/${handle}`;
 }
 
@@ -496,9 +517,8 @@ export async function proxyDirectDownload(env: AppBindings, handle: string, rang
 }
 
 async function storeHlsManifestHandle(cache: KVNamespace, rawHlsUrl: string): Promise<string> {
-  const manifestId = crypto.randomUUID();
   const payload: StoredHlsManifest = { hlsUrl: rawHlsUrl };
-  await cache.put(`hls:manifest:${manifestId}`, JSON.stringify(payload), { expirationTtl: HLS_MANIFEST_TTL_SECONDS });
+  const manifestId = await stableHandle(cache, 'hls:manifest:', rawHlsUrl, JSON.stringify(payload), HLS_MANIFEST_TTL_SECONDS);
   return `/api/stream/hls/${manifestId}/playlist.m3u8`;
 }
 

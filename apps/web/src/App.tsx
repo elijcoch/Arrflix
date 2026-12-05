@@ -27,9 +27,20 @@ import { resumePointFor } from './lib/resume';
 const AdminDashboard = lazy(() =>
   import('./components/AdminDashboard').then((m) => ({ default: m.AdminDashboard })),
 );
-const VideoPlayer = lazy(() =>
-  import('./components/VideoPlayer').then((m) => ({ default: m.VideoPlayer })),
-);
+const loadVideoPlayer = () => import('./components/VideoPlayer');
+const VideoPlayer = lazy(() => loadVideoPlayer().then((m) => ({ default: m.VideoPlayer })));
+
+/**
+ * The player chunk (hls.js included) is the largest in the app. Fetch it while the browser is idle
+ * after the catalog loads, so pressing Play doesn't wait on a ~200 kB download. Skipped on data-saver.
+ */
+function prefetchVideoPlayer() {
+  const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+  if (connection?.saveData) return;
+  const run = () => { void loadVideoPlayer().catch(() => {}); };
+  if ('requestIdleCallback' in window) window.requestIdleCallback(run, { timeout: 5000 });
+  else globalThis.setTimeout(run, 2500);
+}
 
 const OPENING_PLAYED_KEY = 'arrflix_opening_played';
 const ACTIVE_PROFILE_KEY = 'arrflix_active_profile_id';
@@ -130,6 +141,8 @@ export function App() {
   const catalogShellRef = useRef<HTMLDivElement>(null);
   const playerOpen = playerTarget !== null;
   const profileId = activeProfile?.id;
+  // Once someone is browsing, warm up the player in the background.
+  useEffect(() => { if (profileId) prefetchVideoPlayer(); }, [profileId]);
   const searchTerm = searchQuery.trim();
   const searchKey = JSON.stringify([profileId, searchTerm, searchAttempt]);
   const catalogKey = JSON.stringify([profileId, activeTab, catalogAttempt]);

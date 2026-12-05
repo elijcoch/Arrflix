@@ -41,6 +41,10 @@ export interface OptionalRuntimeSecrets {
   /** Your own configured Comet / MediaFusion Stremio addon URLs (the public instances need a config). */
   COMET_URL?: string;
   MEDIAFUSION_URL?: string;
+  /** Zilean (Debrid Media Manager hash index) base URL; defaults to a public instance. Set to "off" to disable. */
+  ZILEAN_URL?: string;
+  /** TorrentsDB Stremio addon base URL; defaults to https://torrentsdb.com. Set to "off" to disable. */
+  TORRENTSDB_URL?: string;
   SUBDL_API_KEY?: string;
   CF_API_TOKEN?: string;
   CF_ACCOUNT_ID?: string;
