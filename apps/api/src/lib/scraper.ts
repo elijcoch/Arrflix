@@ -122,7 +122,9 @@ export function episodeLabelConflicts(label: string | null | undefined, rules: E
     if (rules.pairs.some(([s, e]) => s === season && covers(e))) return false;
     const abs = rules.absoluteEpisode;
     // Anime is often numbered absolutely ("S01E48", or just the season's cour with absolute numbers).
-    if (abs !== undefined && covers(abs) && (rules.isAnime || season === 1)) return false;
+    // A later season can't hold an earlier absolute episode ("S10E44" is episode 380, not 44).
+    const latestSeason = Math.max(...rules.seasons);
+    if (abs !== undefined && covers(abs) && (rules.isAnime || season === 1) && season <= latestSeason) return false;
     return true;
   }
 

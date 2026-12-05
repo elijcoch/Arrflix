@@ -1,4 +1,4 @@
-import type { LiveAddon, LiveProgramme } from '@arrflix/shared';
+import type { LiveAddon, LiveChannel, LiveProgramme } from '@arrflix/shared';
 import type { AppBindings } from '../types';
 import { getEdgeCache, setEdgeCache } from './edgeCache';
 
@@ -41,7 +41,7 @@ export interface FastChannel {
   sources: Source[];
 }
 
-interface Lineup { generatedAt: number; channels: FastChannel[]; byId: Map<string, FastChannel> }
+interface Lineup { generatedAt: number; channels: FastChannel[]; byId: Map<string, FastChannel>; live?: LiveChannel[] }
 
 let lineupCache: { checkedAt: number; lineup: Lineup | null } | null = null;
 let lastEnv: AppBindings | null = null;
@@ -100,11 +100,27 @@ export function isFastUrl(url: URL): boolean {
   return url.hostname === FAST_HOST || url.hostname.endsWith(`.${FAST_HOST}`);
 }
 
-function meta(channel: FastChannel) {
+function meta(channel: FastChannel, full = false) {
+  // Catalog entries stay small (a catalog is every channel); the description is in the meta.
   return {
-    id: channel.id, type: 'tv', name: channel.name, logo: channel.logo ?? undefined, poster: channel.logo ?? undefined,
-    genres: [channel.genre], description: channel.description ?? undefined,
+    id: channel.id, type: 'tv', name: channel.name, logo: channel.logo ?? undefined,
+    genres: [channel.genre], ...(full && channel.description ? { description: channel.description } : {}),
   };
+}
+
+/**
+ * The lineup as live channels, built once per lineup in memory. The guide uses this instead of
+ * the catalog, so a page doesn't re-read and parse 1,400 channels (Workers' free plan allows
+ * 10 ms of CPU per request).
+ */
+export async function fastLiveChannels(env: AppBindings): Promise<LiveChannel[]> {
+  const lineup = await fastLineup(env);
+  if (!lineup) return [];
+  lineup.live ??= lineup.channels.map((channel) => ({
+    id: `${FAST_ADDON_ID}:${channel.id}`, addonId: FAST_ADDON_ID, name: channel.name, logo: channel.logo, poster: null,
+    background: null, genres: [channel.genre], description: null,
+  }));
+  return lineup.live;
 }
 
 function streamFor([service, id]: Source) {
@@ -143,13 +159,13 @@ export async function fastAddonJson(url: URL): Promise<unknown> {
     return {
       metas: lineup.channels
         .filter((channel) => (!genre || channel.genre === genre) && (!search || channel.name.toLowerCase().includes(search)))
-        .map(meta),
+        .map((channel) => meta(channel)),
     };
   }
   const item = /^\/(meta|stream)\/tv\/(.+)\.json$/.exec(path);
   const channel = item ? lineup.byId.get(item[2]!) : undefined;
   if (item && channel) {
-    if (item[1] === 'meta') return { meta: meta(channel) };
+    if (item[1] === 'meta') return { meta: meta(channel, true) };
     const ordered = [...channel.sources].sort((a, b) => SERVICE_ORDER.indexOf(a[0]) - SERVICE_ORDER.indexOf(b[0]));
     return { streams: ordered.map(streamFor) };
   }
@@ -226,17 +242,27 @@ export function forgetPlexToken() {
 
 const clip = (value: unknown, max: number) => (typeof value === 'string' && value.trim() ? value.trim().slice(0, max) : undefined);
 
+// Pluto TV's API can refuse Cloudflare's servers; after a failure, listings come from Plex for a while.
+let plutoDownUntil = 0;
+
 async function plutoListings(ids: string[], startsAt: number, endsAt: number): Promise<Map<string, LiveProgramme[]>> {
   const out = new Map<string, LiveProgramme[]>();
   if (!ids.length) return out;
-  const boot = await plutoBoot();
+  if (Date.now() < plutoDownUntil) throw new Error('Pluto TV is unavailable.');
+  const boot = await plutoBoot().catch((error: unknown) => {
+    plutoDownUntil = Date.now() + 10 * 60_000;
+    throw error;
+  });
   const params = new URLSearchParams({
     start: new Date(startsAt).toISOString(), channelIds: ids.join(','), duration: String(Math.ceil((endsAt - startsAt) / 60_000)),
   });
   const res = await fetch(`https://service-channels.clusters.pluto.tv/v2/guide/timelines?${params}`, {
     headers: { Authorization: `Bearer ${boot.sessionToken}`, 'User-Agent': DESKTOP_UA }, signal: AbortSignal.timeout(8000),
   });
-  if (!res.ok) throw new Error(`Pluto TV answered ${res.status}.`);
+  if (!res.ok) {
+    plutoDownUntil = Date.now() + 10 * 60_000;
+    throw new Error(`Pluto TV answered ${res.status}.`);
+  }
   const body = await res.json() as { data?: Array<{ channelId?: string; timelines?: Array<{ _id?: string; start?: string; stop?: string; title?: string; episode?: { description?: string; name?: string } }> }> };
   for (const entry of body.data ?? []) {
     if (!entry.channelId) continue;
@@ -283,7 +309,8 @@ async function plexListings(gridKey: string, startsAt: number, endsAt: number): 
 /** Whether a Free US TV channel has a service that publishes listings (Pluto TV or Plex). */
 export function fastHasListings(channelId: string): boolean {
   const channel = lineupCache?.lineup?.byId.get(channelId);
-  return Boolean(channel?.sources.some(([service, , grid]) => service === 'pluto' || (service === 'plex' && grid)));
+  const plutoDown = Date.now() < plutoDownUntil;
+  return Boolean(channel?.sources.some(([service, , grid]) => (service === 'pluto' && !plutoDown) || (service === 'plex' && grid)));
 }
 
 /**
@@ -300,20 +327,22 @@ export async function fastListings(env: AppBindings, ids: string[], startsAt: nu
     if (cached) out.set(id, cached);
     else if (lineup.byId.has(id)) pending.push(lineup.byId.get(id)!);
   }
+  // Pluto answers every channel in one request; Plex is asked per channel, and also covers the
+  // Pluto channels it carries when Pluto TV can't be reached.
   const plutoIds = new Map<string, string>();
-  const plex: Array<[string, string]> = [];
+  const plexGrid = new Map<string, string>();
   for (const channel of pending) {
     const pluto = channel.sources.find(([service]) => service === 'pluto');
     const plexSource = channel.sources.find(([service, , grid]) => service === 'plex' && grid);
     if (pluto) plutoIds.set(pluto[1], channel.id);
-    else if (plexSource) plex.push([channel.id, plexSource[2]!]);
+    if (plexSource) plexGrid.set(channel.id, plexSource[2]!);
   }
-  const [pluto, plexLists] = await Promise.all([
-    plutoListings([...plutoIds.keys()], startsAt, endsAt).catch(() => new Map<string, LiveProgramme[]>()),
-    Promise.all(plex.map(([id, grid]) => plexListings(grid, startsAt, endsAt).then((list) => [id, list] as const).catch(() => null))),
-  ]);
+  const pluto = await plutoListings([...plutoIds.keys()], startsAt, endsAt).catch(() => null);
+  const coveredByPluto = new Set(pluto ? [...plutoIds.values()] : []);
+  const plex = [...plexGrid].filter(([id]) => !coveredByPluto.has(id));
+  const plexLists = await Promise.all(plex.map(([id, grid]) => plexListings(grid, startsAt, endsAt).then((list) => [id, list] as const).catch(() => null)));
   const found: Array<[string, LiveProgramme[]]> = [
-    ...[...pluto].flatMap(([plutoId, list]) => (plutoIds.has(plutoId) ? [[plutoIds.get(plutoId)!, list] as [string, LiveProgramme[]]] : [])),
+    ...[...(pluto ?? new Map<string, LiveProgramme[]>())].flatMap(([plutoId, list]) => (plutoIds.has(plutoId) ? [[plutoIds.get(plutoId)!, list] as [string, LiveProgramme[]]] : [])),
     ...plexLists.filter((entry): entry is readonly [string, LiveProgramme[]] => entry !== null).map(([id, list]) => [id, list] as [string, LiveProgramme[]]),
   ];
   for (const [id, list] of found) {

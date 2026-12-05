@@ -132,6 +132,52 @@ liveRoutes.use('/admin/live-addons', requireActiveUser, requireAdmin);
 liveRoutes.use('/admin/live-addons/*', requireActiveUser, requireAdmin);
 liveRoutes.use('/admin/live-guide', requireActiveUser, requireAdmin);
 
+liveRoutes.use('/admin/live-diagnostics', requireActiveUser, requireAdmin);
+
+/**
+ * How the outside services live TV and anime search depend on answer this Worker (they can treat
+ * Cloudflare's servers differently from a home connection). Status codes and timings only.
+ */
+liveRoutes.get('/admin/live-diagnostics', async (c) => {
+  const check = async (name: string, run: () => Promise<string>) => {
+    const started = Date.now();
+    try {
+      return { name, ok: true, result: await run(), ms: Date.now() - started };
+    } catch (error) {
+      return { name, ok: false, result: error instanceof Error ? error.message.slice(0, 160) : String(error), ms: Date.now() - started };
+    }
+  };
+  const status = async (url: string, init?: RequestInit) => {
+    const res = await fetch(url, { ...init, redirect: 'manual', signal: AbortSignal.timeout(8000) });
+    const body = await res.text().catch(() => '');
+    return { status: res.status, body };
+  };
+  const results = await Promise.all([
+    check('Pluto TV session', async () => {
+      const { status: code, body } = await status('https://boot.pluto.tv/v4/start?appName=web&appVersion=9.10.0&deviceVersion=133.0.0&deviceModel=web&deviceMake=chrome&deviceType=web&clientModelNumber=1.0.0&serverSideAds=false&clientID=' + crypto.randomUUID(), { headers: { 'User-Agent': 'Mozilla/5.0' } });
+      return `HTTP ${code}${/"sessionToken"/.test(body) ? ', session issued' : ''}`;
+    }),
+    check('Plex anonymous token', async () => {
+      const id = crypto.randomUUID().replace(/-/g, '');
+      const { status: code, body } = await status(`https://clients.plex.tv/api/v2/users/anonymous?X-Plex-Product=Plex%20Web&X-Plex-Client-Identifier=${id}`, {
+        method: 'POST', headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0', 'X-Plex-Product': 'Plex Web', 'X-Plex-Version': '4.150.0', 'X-Plex-Client-Identifier': id, 'X-Plex-Platform': 'Web' },
+      });
+      return `HTTP ${code}${/"authToken"/.test(body) ? ', token issued' : ''}`;
+    }),
+    check('jmp2.uk redirect (Samsung TV Plus)', async () => `HTTP ${(await status('https://jmp2.uk/stvp-USBC1000017D8', { headers: { 'User-Agent': 'okhttp/4.12.0' } })).status}`),
+    check('ARM anime mapping', async () => {
+      const { status: code, body } = await status('https://arm.haglund.dev/api/v2/themoviedb?id=37854');
+      return `HTTP ${code}${/"kitsu":\s*12/.test(body) ? ', One Piece found' : ''}`;
+    }),
+    check('Torrentio (anime by Kitsu ID)', async () => {
+      const { status: code, body } = await status('https://torrentio.strem.fun/stream/series/kitsu:12:44.json', { headers: { 'User-Agent': 'Arrflix/1.0' } });
+      return `HTTP ${code}, ${(body.match(/"infoHash"/g) ?? []).length} streams`;
+    }),
+  ]);
+  c.header('Cache-Control', 'no-store');
+  return c.json({ checkedAt: new Date().toISOString(), results });
+});
+
 liveRoutes.get('/admin/live-guide', async (c) => {
   c.header('Cache-Control', 'no-store');
   return c.json(await liveGuideConfig(c.env));

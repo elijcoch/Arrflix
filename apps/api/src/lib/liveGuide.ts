@@ -316,9 +316,10 @@ export async function liveGuide(env: AppBindings, prefs: PlaybackPreferences, qu
     // Free US TV channels on Pluto TV or Plex get those services' own listings (fetched per page).
     const fast = channel.addonId === FAST_ADDON_ID && !programmes.length && fastHasListings(rawId) ? rawId : undefined;
     const epgPwId = epgPw && !programmes.length && !fast && Object.hasOwn(EPG_PW_US_CHANNELS, name) ? EPG_PW_US_CHANNELS[name] : undefined;
-    return [{ channel, programmes, epgPwId, fast, listed: Boolean(programmes.length || epgPwId || fast) }];
+    const listed = Boolean(programmes.length || epgPwId || fast);
+    // The guide lists channels that have listings; a search also finds the rest.
+    return listed || term ? [{ channel, programmes, epgPwId, fast, listed }] : [];
   })
-    // Channels with listings first; the rest follow so every channel can still be found and played.
     .sort((a, b) => Number(b.listed) - Number(a.listed));
   const pageCount = Math.max(1, Math.ceil(candidates.length / BATCH_SIZE));
   const requestedPage = Number(query.page);
@@ -336,6 +337,8 @@ export async function liveGuide(env: AppBindings, prefs: PlaybackPreferences, qu
       .filter((item) => item.endsAt > startsAt && item.startsAt < endsAt);
     const unique = new Map(programmes.map((item) => [`${item.startsAt}:${item.endsAt}:${item.title}`, item]));
     const listed = [...unique.values()].sort((a, b) => a.startsAt - b.startsAt).slice(0, 32);
+    // No listings came back: only a search shows the channel (as a "Live programming" block).
+    if (!listed.length && !term) return null;
     const [first, ...rest] = listed.length ? listed : [{ id: `live:${startsAt}`, title: NO_LISTINGS_TITLE, startsAt, endsAt, noListings: true }];
     const addon = addons.find(({ id }) => id === channel.addonId);
     if (!first || !addon) return null;

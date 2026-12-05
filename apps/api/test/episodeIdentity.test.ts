@@ -37,6 +37,10 @@ describe('episode identity', () => {
     const ep25 = { pairs: [[1, 25], [2, 1]] as Array<[number, number]>, seasons: new Set([1, 2]), absoluteEpisode: 25, isAnime: true };
     expect(episodeLabelConflicts('JUJUTSU.KAISEN.S03E01.Execution.1080p.CR.WEB-DL.mkv', ep25)).toBe(true);
     expect(episodeLabelConflicts('Jujutsu.Kaisen.S02E01.Hidden.Inventory.1080p.AMZN.WEB-DL.mkv', ep25)).toBe(false);
+    // A later season can't hold an earlier absolute episode: S10E44 is One Piece episode 380.
+    const op44 = { pairs: [[1, 44]] as Array<[number, number]>, seasons: new Set([1]), absoluteEpisode: 44, isAnime: true };
+    expect(episodeLabelConflicts('[A&C] One Piece S10E44 (0380) (WEB HEVC 1080p).mkv', op44)).toBe(true);
+    expect(episodeLabelConflicts('One.Piece.S01E44.1080p.mkv', op44)).toBe(false);
     expect(episodeLabelConflicts('[SubsPlease] Jujutsu Kaisen - 25 (1080p).mkv', ep25)).toBe(false);
     expect(episodeLabelConflicts('Jujutsu Kaisen S01E25 1080p', ep25)).toBe(false);
     expect(episodeLabelConflicts('Jujutsu Kaisen S01E01-E30 1080p BluRay', ep25)).toBe(false);

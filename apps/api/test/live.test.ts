@@ -299,12 +299,14 @@ describe('live TV addons', () => {
     expect(guide.headers.get('Cache-Control')).toBe('no-store');
     const body = await guide.json<LiveGuideResponse>();
     expect(body.listings).toBe('ready');
-    // Channels with listings come first; the 25 without listings follow as "Live programming".
-    expect(body.pageCount).toBe(5);
-    expect(body.rows).toHaveLength(6);
+    // Only channels with listings are in the guide; the 25 without them are found by searching.
+    expect(body.pageCount).toBe(1);
+    expect(body.rows).toHaveLength(2);
     const builtInRows = body.rows.filter(({ channel }) => channel.addonId.startsWith('e'));
-    expect(builtInRows.slice(0, 2).map(({ programmes }) => programmes[0]?.title)).toEqual(['News & Weather', 'Live match']);
-    expect(builtInRows.slice(2).every(({ programmes }) => programmes.length === 1 && programmes[0].noListings)).toBe(true);
+    expect(builtInRows.map(({ programmes }) => programmes[0]?.title)).toEqual(['News & Weather', 'Live match']);
+    const searched = await (await call(`/api/live/guide?from=${now}&q=Unlisted 1`, request, overrides)).json<LiveGuideResponse>();
+    expect(searched.rows.length).toBeGreaterThan(0);
+    expect(searched.rows.every(({ programmes }) => programmes[0].noListings)).toBe(true);
     expect(builtInRows[0]?.programmes[0]).toMatchObject({ startsAt, endsAt, description: 'Headlines' });
     expect((await call('/api/live/guide?from=Infinity', request, overrides)).status).toBe(400);
 
@@ -380,7 +382,7 @@ describe('live TV addons', () => {
     // CNBC has listings; playable channels without them follow with a "Live programming" block.
     expect(guide.rows[0]?.channel.name).toBe('CNBC');
     expect(guide.rows[0]?.programmes.map(({ title }) => title)).toEqual(['Business news']);
-    expect(guide.rows.slice(1).every(({ programmes }) => programmes[0].noListings)).toBe(true);
+    expect(guide.rows.every(({ programmes }) => !programmes[0].noListings)).toBe(true);
     expect(guide.rows[0]?.channel.quality).toBe(1080);
     expect(requests.some((url) => url.includes('/broken/seg.ts'))).toBe(true);
     expect(requests.some((url) => url.includes('/stream/tv/missing.json'))).toBe(true);

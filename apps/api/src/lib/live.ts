@@ -5,7 +5,7 @@ import {
 } from '@arrflix/shared';
 import type { AppBindings } from '../types';
 import { getEdgeCache, setEdgeCache } from './edgeCache';
-import { FAST_MANIFEST_ID, fastAddon, fastAddonJson, forgetPlexToken, isFastUrl, resolveFastMedia } from './liveFast';
+import { FAST_ADDON_ID, FAST_MANIFEST_ID, fastAddon, fastAddonJson, fastLiveChannels, forgetPlexToken, isFastUrl, resolveFastMedia } from './liveFast';
 
 /**
  * Live TV through Stremio-compatible addons: any addon that publishes `tv` catalogs (Pluto TV,
@@ -268,7 +268,9 @@ export async function liveGuideLineup(env: AppBindings, prefs?: PlaybackPreferen
   if (addons.length && manifests.every(({ manifest }) => !manifest)) throw new LiveError('Live TV sources are unavailable right now.');
   const usaTv = manifests.filter(({ manifest }) => manifest?.id === FAST_MANIFEST_ID || manifest?.id === USA_TV_NEXT_ID);
   const wanted = usaTv.flatMap(({ addon, catalogs }) => catalogs.filter(listable).map((catalog) => ({ addon, catalog }))).slice(0, MAX_ROWS);
-  const lists = await Promise.all(wanted.map(({ addon, catalog }) => fetchLineup(addon, catalog, ctx).catch(() => null)));
+  const lists = await Promise.all(wanted.map(({ addon, catalog }) => (addon.id === FAST_ADDON_ID
+    ? fastLiveChannels(env)
+    : fetchLineup(addon, catalog, ctx)).catch(() => null)));
   if (lists.length && lists.every((list) => !list)) throw new LiveError('Live TV channel catalogs are unavailable right now.');
   const unique = new Map<string, LiveChannel>();
   // A channel both sources carry is listed once, from the first source (Free US TV's official feed).

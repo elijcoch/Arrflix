@@ -12,6 +12,7 @@ import {
 } from './ranker';
 
 const ANIME_META_TTL_SECONDS = 21600; // 6 hours
+const ANIME_META_RETRY_TTL_SECONDS = 600; // when the Kitsu mapping service was unreachable
 const ANIME_INDEXER_TIMEOUT_MS = 4500;
 const ANILIST_TIMEOUT_MS = 4000;
 
@@ -357,15 +358,28 @@ export function calculateAbsoluteEpisode(
   return resolveEpisodeNumbering(seasons, season, episode, seasonEpisodes).absoluteEpisode;
 }
 
-async function fetchArmMappings(tmdbId: number): Promise<ArmMappingEntry[]> {
+/** ARM's TMDB → Kitsu mappings, asked twice before giving up; null when ARM couldn't be reached. */
+async function fetchArmMappings(tmdbId: number): Promise<ArmMappingEntry[] | null> {
+  let raw: ArmRawEntry[] | null = null;
+  for (let attempt = 0; attempt < 2 && raw === null; attempt++) {
+    try {
+      const res = await fetch(`https://arm.haglund.dev/api/v2/themoviedb?id=${tmdbId}`, {
+        headers: { Accept: 'application/json', 'User-Agent': 'Arrflix/1.0' },
+        signal: AbortSignal.timeout(ANILIST_TIMEOUT_MS),
+      });
+      if (res.status === 404) return [];
+      if (res.ok) {
+        const json = await res.json() as unknown;
+        raw = Array.isArray(json) ? json as ArmRawEntry[] : [];
+      } else {
+        void res.body?.cancel().catch(() => undefined);
+      }
+    } catch {
+      // Timed out or refused; try once more.
+    }
+  }
+  if (raw === null) return null;
   try {
-    const res = await fetch(`https://arm.haglund.dev/api/v2/themoviedb?id=${tmdbId}`, {
-      headers: { Accept: 'application/json', 'User-Agent': 'Arrflix/1.0' },
-      signal: AbortSignal.timeout(ANILIST_TIMEOUT_MS),
-    });
-    if (!res.ok) return [];
-    const raw = (await res.json()) as ArmRawEntry[];
-    if (!Array.isArray(raw)) return [];
 
     const mapped = raw
       .filter((entry) => typeof entry.kitsu === 'number' && entry.kitsu > 0)
@@ -431,6 +445,34 @@ async function fetchArmMappings(tmdbId: number): Promise<ArmMappingEntry[]> {
     }
 
     return mapped;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * When ARM can't be reached, find the series on Kitsu by title. Only an exact title match of a TV
+ * series counts, so a movie or special with a similar name is never used.
+ */
+async function kitsuSeriesByTitle(titles: string[]): Promise<ArmMappingEntry[]> {
+  const title = titles.find(isReadableLatinTitle);
+  if (!title) return [];
+  try {
+    const res = await fetch(
+      `https://kitsu.io/api/edge/anime?filter[text]=${encodeURIComponent(title)}&filter[subtype]=TV&fields[anime]=canonicalTitle,titles,episodeCount,startDate,endDate&page[limit]=5`,
+      { headers: { Accept: 'application/vnd.api+json', 'User-Agent': 'Arrflix/1.0' }, signal: AbortSignal.timeout(3000) },
+    );
+    if (!res.ok) return [];
+    const json = (await res.json()) as KitsuAnimeListResponse;
+    const wanted = new Set(titles.map(normalizeTitleKey));
+    const match = (json.data ?? []).find((item) => [item.attributes?.canonicalTitle, item.attributes?.titles?.en, item.attributes?.titles?.en_jp]
+      .some((name) => typeof name === 'string' && wanted.has(normalizeTitleKey(name))));
+    const id = Number.parseInt(match?.id ?? '', 10);
+    if (!match || !Number.isFinite(id)) return [];
+    return [{
+      kitsuId: id, anilistId: null, malId: null, tmdbSeason: null, media: 'TV',
+      episodeCount: match.attributes?.episodeCount ?? null, startDate: match.attributes?.startDate ?? null, endDate: match.attributes?.endDate ?? null,
+    }];
   } catch {
     return [];
   }
@@ -614,7 +656,12 @@ async function loadAnimeMetadata(
     }
   }
 
-  const kitsuEntries = armResult.status === 'fulfilled' ? armResult.value : [];
+  // ARM unreachable: fall back to a Kitsu title search, and keep the result only briefly so a
+  // passing outage doesn't cost the show its Kitsu-based sources for hours.
+  const armFailed = armResult.status !== 'fulfilled' || armResult.value === null;
+  const kitsuEntries = !armFailed && armResult.status === 'fulfilled' && armResult.value
+    ? armResult.value
+    : await kitsuSeriesByTitle([params.title, ...(params.alternativeTitles ?? [])]);
   const primaryKitsu =
     kitsuEntries.find((e) => e.media === 'TV' && e.kitsuId !== null)?.kitsuId ??
     kitsuEntries[0]?.kitsuId ??
@@ -649,7 +696,7 @@ async function loadAnimeMetadata(
     kitsuEntries,
   };
 
-  await setEdgeCache(cacheKey, metadata, ANIME_META_TTL_SECONDS, ctx);
+  await setEdgeCache(cacheKey, metadata, armFailed ? ANIME_META_RETRY_TTL_SECONDS : ANIME_META_TTL_SECONDS, ctx);
   return metadata;
 }
 
