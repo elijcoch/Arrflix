@@ -40,6 +40,7 @@ import {
   type SubtitleTrack,
 } from '@arrflix/shared';
 import { useModalDialog } from '../hooks/useModalDialog';
+import { useDynamicRangeCompression, webAudioHandlesNativeHls } from '../lib/audioCompression';
 import { api, ApiError } from '../lib/api';
 import { castMediaUrl, ensureGoogleCastSdk, isAirPlaySupported, showCastPicker, type WebKitVideoElement } from '../lib/cast';
 import { formatBytes, formatDurationSeconds, tmdbBackdropUrl } from '../lib/tmdbImages';
@@ -175,6 +176,13 @@ export function VideoPlayer({
   const [castPlaybackUrl, setCastPlaybackUrl] = useState<string | undefined>();
   const [resolvedTarget, setResolvedTarget] = useState<string | null>(null);
   const [playbackFormat, setPlaybackFormat] = useState<PlaybackFormat>('hls');
+  // "Reduce loud sounds": starts from the profile setting, can be flipped for this viewing.
+  const [compressAudio, setCompressAudio] = useState(preferences.dynamicRangeCompression);
+  useDynamicRangeCompression(
+    videoRef,
+    compressAudio,
+    !(playbackFormat === 'hls' && !Hls.isSupported()) || webAudioHandlesNativeHls(),
+  );
   const [selectedSource, setSelectedSource] = useState<StreamSource | null>(null);
   const [alternatives, setAlternatives] = useState<StreamSource[]>([]);
 
@@ -2264,6 +2272,22 @@ export function VideoPlayer({
                       </div>
                     </div>
                   )}
+
+                  <div className="mb-4">
+                    <p className="mb-2 text-xs font-bold uppercase tracking-wider text-[#B3B3B3]">
+                      Sound
+                    </p>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={compressAudio}
+                      onClick={() => setCompressAudio((value) => !value)}
+                      className="player-option"
+                    >
+                      <span className="truncate">Reduce loud sounds</span>
+                      <span className={`text-xs font-semibold ${compressAudio ? 'text-[#E50914]' : 'text-[#8C8C8C]'}`}>{compressAudio ? 'On' : 'Off'}</span>
+                    </button>
+                  </div>
 
                   {audioOptions.length === 0 && playbackUrl && (
                     <div className="mb-4">

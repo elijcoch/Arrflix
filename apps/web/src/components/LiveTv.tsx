@@ -7,6 +7,7 @@ import {
   Settings2, SlidersHorizontal, Tv, Volume2, VolumeX, X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useDynamicRangeCompression, webAudioHandlesNativeHls } from '../lib/audioCompression';
 import { api, ApiError } from '../lib/api';
 import { LiveGuide } from './LiveGuide';
 
@@ -53,6 +54,7 @@ export function LiveTvPage({ profile, onProfileSaved }: { profile: Profile; onPr
           list={playing.list}
           onChannel={(channel) => setPlaying((current) => (current ? { ...current, channel } : current))}
           onClose={() => setPlaying(null)}
+          compressAudio={prefs.dynamicRangeCompression}
         />
       ) : null}
     </main>
@@ -240,8 +242,9 @@ async function attachStream(video: HTMLVideoElement, stream: LiveStream, signal:
   return { destroy: () => { video.removeAttribute('src'); video.load(); } };
 }
 
-function LivePlayer({ profileId, channel, list, onChannel, onClose }: {
+function LivePlayer({ profileId, channel, list, onChannel, onClose, compressAudio }: {
   profileId: string;
+  compressAudio: boolean;
   channel: LiveChannel;
   list: LiveChannel[];
   onChannel(channel: LiveChannel): void;
@@ -249,6 +252,8 @@ function LivePlayer({ profileId, channel, list, onChannel, onClose }: {
 }) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  // Live streams come through Arrflix's relay, so Web Audio can process them (not Safari's native HLS).
+  useDynamicRangeCompression(videoRef, compressAudio, webAudioHandlesNativeHls());
   const [resolved, setResolved] = useState<LoadState<LiveResolveResponse>>({ status: 'loading' });
   const [selection, setSelection] = useState({ index: 0, revision: 0, failed: new Set<number>() });
   const { index: streamIndex, revision, failed: failedStreams } = selection;

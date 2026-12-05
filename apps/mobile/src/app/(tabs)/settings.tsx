@@ -97,7 +97,11 @@ export default function SettingsScreen() {
           <Row icon="musical-notes-outline" label="Audio language" value={languageName(preferences.audioLanguages[0])} onPress={() => setPicker('audio')} />
           <Row icon="text-outline" label="Subtitles" value={SUBTITLE_MODES.find((mode) => mode.id === preferences.subtitleMode)?.label ?? 'Off'} onPress={() => setPicker('subtitleMode')} />
           <Row icon="language-outline" label="Subtitle language" value={languageName(preferences.subtitleLanguages[0])} onPress={() => setPicker('subtitleLanguage')} />
-          <Row icon="sparkles-outline" label="Preferred quality" value={QUALITY_LABELS[preferences.preferredQuality]} onPress={() => setPicker('quality')} last />
+          <Row icon="sparkles-outline" label="Preferred quality" value={QUALITY_LABELS[preferences.preferredQuality]} onPress={() => setPicker('quality')} />
+          <Row
+            icon="volume-medium-outline" label="Reduce loud sounds" value={preferences.dynamicRangeCompression ? 'On' : 'Off'}
+            onPress={() => void savePreferences({ dynamicRangeCompression: !preferences.dynamicRangeCompression })} last
+          />
         </View>
         {savingPreferences ? <Text style={text.body}>Saving…</Text> : null}
         {preferenceError ? <Text style={text.error} accessibilityRole="alert">{preferenceError}</Text> : null}

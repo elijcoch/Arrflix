@@ -183,6 +183,10 @@ export function PlaybackSettingsDialog({ profile, onClose, onSaved }: PlaybackSe
             </select>
           </label>
           <label className="flex items-start gap-3 text-sm text-white">
+            <input type="checkbox" checked={prefs.dynamicRangeCompression} onChange={(event) => set('dynamicRangeCompression', event.target.checked)} className="mt-0.5 h-5 w-5 accent-[#E50914]" />
+            <span>Reduce loud sounds<span className="block text-[#B3B3B3]">Evens out the volume: quiet dialogue comes up, explosions and music come down.</span></span>
+          </label>
+          <label className="flex items-start gap-3 text-sm text-white">
             <input type="checkbox" checked={prefs.allowHdr} onChange={(event) => set('allowHdr', event.target.checked)} className="mt-0.5 h-5 w-5 accent-[#E50914]" />
             <span>Allow HDR<span className="block text-[#B3B3B3]">Turn off if HDR looks washed out on your screen.</span></span>
           </label>

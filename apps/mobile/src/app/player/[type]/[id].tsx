@@ -15,6 +15,7 @@ import { PlayerOptions, sourceBadges, sourceFilters, sourceSummary } from '../..
 import { Button, Empty, IconButton, Loading, Progress, colors, text } from '../../../components/ui';
 import { errorMessage } from '../../../lib/api';
 import { canResume, playerHref, readEpisodeParams, readTitleParams, titleHref, tmdbImage } from '../../../lib/media';
+import { useDynamicRangeCompression } from '../../../lib/audio';
 import { useArrflix, useSession } from '../../../lib/session';
 import { cueAt, defaultSubtitle, parseCaptions, type Cue } from '../../../lib/subtitles';
 import { useResource } from '../../../lib/useResource';
@@ -316,6 +317,7 @@ function NativePlayback({
     instance.audioMixingMode = 'doNotMix';
     instance.keepScreenOnWhilePlaying = true;
   });
+  useDynamicRangeCompression(player, profile?.preferences.dynamicRangeCompression ?? true, ready.uri);
   const view = useRef<VideoView>(null);
   const [menu, setMenu] = useState<Menu>(null);
   const [ended, setEnded] = useState(false);

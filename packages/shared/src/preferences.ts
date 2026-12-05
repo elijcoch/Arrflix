@@ -37,6 +37,11 @@ export interface PlaybackPreferences {
   allowDolbyVision: boolean;
   /** Average bitrate cap for streaming (Mbps); 0 means no cap. */
   maxBitrateMbps: number;
+  /**
+   * Dynamic range compression ("reduce loud sounds"): quiet dialogue comes up and explosions come
+   * down, so nothing needs riding the volume. Applied by the player on every device that allows it.
+   */
+  dynamicRangeCompression: boolean;
   /** Live TV: channel language to list. */
   liveLanguage: LiveLanguage;
   /** Live TV: hide channels (and stream variants) below this quality. */
@@ -57,6 +62,7 @@ export const DEFAULT_PLAYBACK_PREFERENCES: PlaybackPreferences = {
   allowHdr: true,
   allowDolbyVision: false,
   maxBitrateMbps: 40,
+  dynamicRangeCompression: true,
   liveLanguage: 'en',
   liveMinQuality: '1080p',
   liveHiddenGenres: [],
@@ -102,6 +108,7 @@ export function normalizePlaybackPreferences(raw: unknown): PlaybackPreferences 
     allowHdr: typeof input.allowHdr === 'boolean' ? input.allowHdr : d.allowHdr,
     allowDolbyVision: typeof input.allowDolbyVision === 'boolean' ? input.allowDolbyVision : d.allowDolbyVision,
     maxBitrateMbps: Number.isFinite(bitrate) && bitrate >= 0 ? Math.min(Math.round(bitrate), 200) : d.maxBitrateMbps,
+    dynamicRangeCompression: typeof input.dynamicRangeCompression === 'boolean' ? input.dynamicRangeCompression : d.dynamicRangeCompression,
     // Unset: follow the first audio language (Spanish speakers get Spanish channels).
     liveLanguage: input.liveLanguage === 'en' || input.liveLanguage === 'es' || input.liveLanguage === 'all'
       ? input.liveLanguage

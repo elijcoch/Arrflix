@@ -12,6 +12,7 @@ import { PlayerOptions } from '../../components/PlayerOptions';
 import { Button, IconButton, Loading, colors, text } from '../../components/ui';
 import { errorMessage, type ArrflixApi } from '../../lib/api';
 import { liveChannelList, qualityLabel } from '../../lib/live';
+import { useDynamicRangeCompression } from '../../lib/audio';
 import { useArrflix, useSession } from '../../lib/session';
 
 const STALL_MS = 20_000;
@@ -184,13 +185,14 @@ function LivePlayback({ api, name, stream, close, step, openStreams, onFailure }
   api: ArrflixApi; name: string; stream: LiveStream; close(): void; step?(by: number): void;
   openStreams?(): void; onFailure(): void;
 }) {
-  const { prepareManifest } = useSession();
+  const { prepareManifest, profile } = useSession();
   const player = useVideoPlayer(null, (instance) => {
     instance.keepScreenOnWhilePlaying = true;
     instance.staysActiveInBackground = true;
     instance.showNowPlayingNotification = true;
     instance.audioMixingMode = 'doNotMix';
   });
+  useDynamicRangeCompression(player, profile?.preferences.dynamicRangeCompression ?? true, stream.relayUrl);
 
   useEventListener(player, 'statusChange', ({ status }) => {
     if (status === 'error') onFailure();
