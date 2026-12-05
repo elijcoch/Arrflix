@@ -151,3 +151,12 @@ CREATE TABLE IF NOT EXISTS live_guide_config (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   xmltv_url TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS live_fast_channels (
+  id TEXT PRIMARY KEY,
+  position INTEGER NOT NULL,
+  data TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS live_fast_meta (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  generated_at INTEGER NOT NULL
+);

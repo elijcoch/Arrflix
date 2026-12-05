@@ -6,6 +6,7 @@ import { SaxesParser } from 'saxes';
 import { getEdgeCache, setEdgeCache } from './edgeCache';
 import { EPG_PW_US_CHANNELS } from './epgPwUsChannels';
 import { addonGuide, guideStreamHeight, LiveError, liveGuideLineup, liveHttpUrl } from './live';
+import { FAST_ADDON_ID, fastHasListings, fastLineup, fastListings } from './liveFast';
 import type { AppBindings } from '../types';
 
 const HOUR = 3_600_000;
@@ -303,6 +304,8 @@ export async function liveGuide(env: AppBindings, prefs: PlaybackPreferences, qu
     else nativeByChannel.set(row.id, row.programmes);
   }
   const indexed = xmltvIndex(xml, startsAt, endsAt);
+  // Which Free US TV channels have listings is in the lineup (the catalog may come from cache).
+  if (addons.some(({ id }) => id === FAST_ADDON_ID)) await fastLineup(env);
   const candidates = lineup.flatMap((channel) => {
     const nativeProgrammes = nativeByChannel.get(channel.id)?.filter((item) => item.endsAt > startsAt && item.startsAt < endsAt) ?? [];
     const rawId = channel.id.slice(channel.addonId.length + 1);
@@ -310,8 +313,10 @@ export async function liveGuide(env: AppBindings, prefs: PlaybackPreferences, qu
     const fallback = (id ? indexed.byChannel.get(id) : undefined) ?? [];
     const programmes = nativeProgrammes.length ? nativeProgrammes : fallback;
     const name = channel.name.trim().toLowerCase();
-    const epgPwId = epgPw && !programmes.length && Object.hasOwn(EPG_PW_US_CHANNELS, name) ? EPG_PW_US_CHANNELS[name] : undefined;
-    return [{ channel, programmes, epgPwId, listed: Boolean(programmes.length || epgPwId) }];
+    // Free US TV channels on Pluto TV or Plex get those services' own listings (fetched per page).
+    const fast = channel.addonId === FAST_ADDON_ID && !programmes.length && fastHasListings(rawId) ? rawId : undefined;
+    const epgPwId = epgPw && !programmes.length && !fast && Object.hasOwn(EPG_PW_US_CHANNELS, name) ? EPG_PW_US_CHANNELS[name] : undefined;
+    return [{ channel, programmes, epgPwId, fast, listed: Boolean(programmes.length || epgPwId || fast) }];
   })
     // Channels with listings first; the rest follow so every channel can still be found and played.
     .sort((a, b) => Number(b.listed) - Number(a.listed));
@@ -321,9 +326,14 @@ export async function liveGuide(env: AppBindings, prefs: PlaybackPreferences, qu
   const selected = candidates.slice(page * BATCH_SIZE, (page + 1) * BATCH_SIZE);
   // EPG.pw requires a request per channel and day, so only look up this page's schedules.
   const epgPwIds = selected.flatMap(({ epgPwId }) => epgPwId ? [epgPwId] : []);
-  const epgPwGuide = epgPwIds.length ? await getEpgPwUsGuide(epgPwIds, startsAt, endsAt, ctx) : null;
-  const checked = await Promise.all(selected.map(async ({ channel, programmes: known, epgPwId }): Promise<LiveGuideRow | null> => {
-    const programmes = epgPwId ? epgPwGuide?.byId.get(epgPwId) ?? [] : known;
+  const fastIds = selected.flatMap(({ fast }) => (fast ? [fast] : []));
+  const [epgPwGuide, fastGuide] = await Promise.all([
+    epgPwIds.length ? getEpgPwUsGuide(epgPwIds, startsAt, endsAt, ctx) : Promise.resolve(null),
+    fastIds.length ? fastListings(env, fastIds, startsAt, endsAt, ctx).catch(() => null) : Promise.resolve(null),
+  ]);
+  const checked = await Promise.all(selected.map(async ({ channel, programmes: known, epgPwId, fast }): Promise<LiveGuideRow | null> => {
+    const programmes = (epgPwId ? epgPwGuide?.byId.get(epgPwId) ?? [] : fast ? fastGuide?.get(fast) ?? [] : known)
+      .filter((item) => item.endsAt > startsAt && item.startsAt < endsAt);
     const unique = new Map(programmes.map((item) => [`${item.startsAt}:${item.endsAt}:${item.title}`, item]));
     const listed = [...unique.values()].sort((a, b) => a.startsAt - b.startsAt).slice(0, 32);
     const [first, ...rest] = listed.length ? listed : [{ id: `live:${startsAt}`, title: NO_LISTINGS_TITLE, startsAt, endsAt, noListings: true }];

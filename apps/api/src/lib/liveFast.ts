@@ -1,0 +1,324 @@
+import type { LiveAddon, LiveProgramme } from '@arrflix/shared';
+import type { AppBindings } from '../types';
+import { getEdgeCache, setEdgeCache } from './edgeCache';
+
+/**
+ * "Free US TV": the US channels of Samsung TV Plus, Plex, The Roku Channel and Pluto TV — free,
+ * ad-supported services that stream their own US feeds (mostly 1080p, English unless the channel
+ * says otherwise). scripts/live-lineup.mjs builds the lineup into D1 at deploy; this module serves
+ * it as a Stremio-style addon in-process, so catalogs, quality checks, the relay and the guide
+ * treat it like any other live TV source.
+ *
+ * Streams:
+ * - Samsung TV Plus and Roku: Matt Huisman's jmp2.uk redirects to each service's stream.
+ * - Plex: Plex's own stream URL with an anonymous token (fetched by the server, never sent out).
+ * - Pluto TV: a fresh Pluto session for every playback. Pluto ties a session to one channel, so
+ *   sharing one (or reusing an addon's) makes playlists come back empty or refused.
+ */
+
+export const FAST_ADDON_ID = 'fastus';
+export const FAST_MANIFEST_ID = 'arrflix.free-us-tv';
+const FAST_HOST = 'free-us-tv.arrflix.invalid';
+/** The lineup version is part of the address, so catalogs cached for an older lineup aren't reused. */
+const manifestUrl = (version: number) => `https://${FAST_HOST}/v${version}/manifest.json`;
+const PLUTO_HOST = `pluto.${FAST_HOST}`;
+const PLEX_HOST = `plex.${FAST_HOST}`;
+const LINEUP_TTL_MS = 10 * 60_000;
+const DESKTOP_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36';
+const GENRE_ORDER = ['News', 'Sports', 'Movies', 'Entertainment', 'Drama', 'Comedy', 'Crime', 'Reality', 'Classic TV', 'Documentaries', 'Lifestyle', 'Kids', 'Music', 'Latino'];
+const SERVICE_ORDER = ['roku', 'samsung', 'plex', 'pluto'] as const;
+const SERVICE_NAMES: Record<string, string> = { roku: 'The Roku Channel', samsung: 'Samsung TV Plus', plex: 'Plex', pluto: 'Pluto TV' };
+
+type Service = typeof SERVICE_ORDER[number];
+type Source = [Service, string] | [Service, string, string];
+
+export interface FastChannel {
+  id: string;
+  name: string;
+  logo: string | null;
+  description: string | null;
+  genre: string;
+  sources: Source[];
+}
+
+interface Lineup { generatedAt: number; channels: FastChannel[]; byId: Map<string, FastChannel> }
+
+let lineupCache: { checkedAt: number; lineup: Lineup | null } | null = null;
+let lastEnv: AppBindings | null = null;
+
+/** Forget the in-memory lineup (tests, or right after the lineup is rebuilt). */
+export function clearFastLineupCache() {
+  lineupCache = null;
+}
+
+async function lineupVersion(env: AppBindings): Promise<number | null> {
+  const row = await env.DB.prepare('SELECT generated_at FROM live_fast_meta WHERE id = 1').first<{ generated_at: number }>().catch(() => null);
+  return row?.generated_at ?? null;
+}
+
+/** The lineup, read from D1 once per isolate every few minutes (and shared through the edge cache). */
+export async function fastLineup(env: AppBindings): Promise<Lineup | null> {
+  lastEnv = env;
+  if (lineupCache && Date.now() - lineupCache.checkedAt < LINEUP_TTL_MS) return lineupCache.lineup;
+  const version = await lineupVersion(env);
+  if (!version) {
+    lineupCache = { checkedAt: Date.now(), lineup: null };
+    return null;
+  }
+  if (lineupCache?.lineup?.generatedAt === version) {
+    lineupCache.checkedAt = Date.now();
+    return lineupCache.lineup;
+  }
+  const key = `live:fast-lineup:v1:${version}`;
+  let channels = await getEdgeCache<FastChannel[]>(key);
+  if (!channels) {
+    const rows = await env.DB.prepare('SELECT id, data FROM live_fast_channels ORDER BY position')
+      .all<{ id: string; data: string }>().then((result) => result.results ?? []).catch(() => []);
+    channels = rows.flatMap((row) => {
+      try {
+        const data = JSON.parse(row.data) as Omit<FastChannel, 'id'>;
+        return data && typeof data.name === 'string' && Array.isArray(data.sources) ? [{ ...data, id: row.id }] : [];
+      } catch {
+        return [];
+      }
+    });
+    if (channels.length) await setEdgeCache(key, channels, 24 * 60 * 60);
+  }
+  const lineup = channels.length ? { generatedAt: version, channels, byId: new Map(channels.map((channel) => [channel.id, channel])) } : null;
+  lineupCache = { checkedAt: Date.now(), lineup };
+  return lineup;
+}
+
+/** The built-in source, when a lineup has been built. */
+export async function fastAddon(env: AppBindings): Promise<LiveAddon | null> {
+  lastEnv = env;
+  const version = await lineupVersion(env);
+  return version ? { id: FAST_ADDON_ID, name: 'Free US TV', manifestUrl: manifestUrl(version), enabled: true, builtIn: true } : null;
+}
+
+export function isFastUrl(url: URL): boolean {
+  return url.hostname === FAST_HOST || url.hostname.endsWith(`.${FAST_HOST}`);
+}
+
+function meta(channel: FastChannel) {
+  return {
+    id: channel.id, type: 'tv', name: channel.name, logo: channel.logo ?? undefined, poster: channel.logo ?? undefined,
+    genres: [channel.genre], description: channel.description ?? undefined,
+  };
+}
+
+function streamFor([service, id]: Source) {
+  const title = SERVICE_NAMES[service];
+  switch (service) {
+    case 'roku':
+      return { title, url: `https://jmp2.uk/rok-${id}.m3u8`, behaviorHints: { proxyHeaders: { request: { 'User-Agent': 'rokuandroid' } } } };
+    case 'samsung':
+      return { title, url: `https://jmp2.uk/stvp-${id}`, behaviorHints: { proxyHeaders: { request: { 'User-Agent': 'okhttp/4.12.0' } } } };
+    case 'plex':
+      return { title, url: `https://${PLEX_HOST}/${encodeURIComponent(id)}` };
+    case 'pluto':
+      return { title, url: `https://${PLUTO_HOST}/${encodeURIComponent(id)}` };
+  }
+}
+
+/** Answers the addon's manifest, catalog, meta and stream requests. */
+export async function fastAddonJson(url: URL): Promise<unknown> {
+  if (!lastEnv) throw new Error('Free US TV is not ready.');
+  const lineup = await fastLineup(lastEnv);
+  if (!lineup) throw new Error('Free US TV has no lineup yet.');
+  const path = decodeURIComponent(url.pathname).replace(/^\/v\d+(?=\/)/, '');
+  if (path === '/manifest.json') {
+    const present = new Set(lineup.channels.map((channel) => channel.genre));
+    return {
+      id: FAST_MANIFEST_ID, name: 'Free US TV', version: '1.0.0', types: ['tv'], resources: ['catalog', 'meta', 'stream'],
+      description: 'US channels from Samsung TV Plus, Plex, The Roku Channel and Pluto TV.',
+      catalogs: [{ type: 'tv', id: 'all', name: 'Free US TV', extra: [{ name: 'genre', options: GENRE_ORDER.filter((genre) => present.has(genre)) }, { name: 'search' }] }],
+    };
+  }
+  const catalog = /^\/catalog\/tv\/all(?:\/(.+))?\.json$/.exec(path);
+  if (catalog) {
+    const extra = new URLSearchParams(catalog[1] ?? '');
+    const genre = extra.get('genre');
+    const search = extra.get('search')?.trim().toLowerCase();
+    return {
+      metas: lineup.channels
+        .filter((channel) => (!genre || channel.genre === genre) && (!search || channel.name.toLowerCase().includes(search)))
+        .map(meta),
+    };
+  }
+  const item = /^\/(meta|stream)\/tv\/(.+)\.json$/.exec(path);
+  const channel = item ? lineup.byId.get(item[2]!) : undefined;
+  if (item && channel) {
+    if (item[1] === 'meta') return { meta: meta(channel) };
+    const ordered = [...channel.sources].sort((a, b) => SERVICE_ORDER.indexOf(a[0]) - SERVICE_ORDER.indexOf(b[0]));
+    return { streams: ordered.map(streamFor) };
+  }
+  if (item) return item[1] === 'meta' ? { meta: null } : { streams: [] };
+  throw new Error('Not found.');
+}
+
+// --- Pluto TV sessions and Plex tokens -----------------------------------------------------------
+
+interface PlutoBoot { sessionToken: string; stitcherParams: string; servers: { stitcher: string } }
+
+async function plutoBoot(): Promise<PlutoBoot> {
+  const params = new URLSearchParams({
+    appName: 'web', appVersion: '9.10.0', deviceVersion: '133.0.0', deviceModel: 'web', deviceMake: 'chrome',
+    deviceType: 'web', clientID: crypto.randomUUID(), clientModelNumber: '1.0.0', serverSideAds: 'false',
+  });
+  const res = await fetch(`https://boot.pluto.tv/v4/start?${params}`, { headers: { 'User-Agent': DESKTOP_UA }, signal: AbortSignal.timeout(8000) });
+  if (!res.ok) throw new Error(`Pluto TV answered ${res.status}.`);
+  const boot = await res.json() as Partial<PlutoBoot>;
+  if (!boot.sessionToken || !boot.stitcherParams || !boot.servers?.stitcher || !/^https:\/\//.test(boot.servers.stitcher)) {
+    throw new Error('Pluto TV did not start a session.');
+  }
+  return boot as PlutoBoot;
+}
+
+let plexToken: string | null = null;
+
+async function plexAnonymousToken(refresh = false): Promise<string> {
+  const key = 'live:plex-token:v1';
+  if (!refresh) {
+    if (plexToken) return plexToken;
+    const cached = await getEdgeCache<string>(key);
+    if (cached) return (plexToken = cached);
+  }
+  const client = crypto.randomUUID().replace(/-/g, '');
+  const res = await fetch(`https://clients.plex.tv/api/v2/users/anonymous?X-Plex-Product=Plex%20Web&X-Plex-Client-Identifier=${client}`, {
+    method: 'POST',
+    headers: {
+      Accept: 'application/json', 'User-Agent': DESKTOP_UA, 'X-Plex-Product': 'Plex Web', 'X-Plex-Version': '4.150.0',
+      'X-Plex-Client-Identifier': client, 'X-Plex-Platform': 'Web',
+    },
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!res.ok) throw new Error(`Plex answered ${res.status}.`);
+  const token = (await res.json() as { authToken?: string }).authToken;
+  if (!token || !/^[\w-]{8,64}$/.test(token)) throw new Error('Plex did not return a token.');
+  await setEdgeCache(key, token, 7 * 24 * 60 * 60);
+  return (plexToken = token);
+}
+
+/** The real address behind a Free US TV stream link (Pluto: a fresh session each time). */
+export async function resolveFastMedia(url: URL): Promise<{ url: string; headers?: Record<string, string> }> {
+  const id = decodeURIComponent(url.pathname.slice(1));
+  if (!/^[\w-]{3,80}$/.test(id)) throw new Error('Unknown channel.');
+  if (url.hostname === PLUTO_HOST) {
+    const boot = await plutoBoot();
+    return {
+      url: `${boot.servers.stitcher}/v2/stitch/hls/channel/${id}/master.m3u8?${boot.stitcherParams}&jwt=${encodeURIComponent(boot.sessionToken)}&masterJWTPassthrough=true`,
+      headers: { 'User-Agent': DESKTOP_UA },
+    };
+  }
+  if (url.hostname === PLEX_HOST) {
+    return { url: `https://epg.provider.plex.tv/library/parts/${id}/?X-Plex-Token=${await plexAnonymousToken()}` };
+  }
+  throw new Error('Unknown stream.');
+}
+
+/** Plex refused the token (it can expire): the next request gets a new one. */
+export function forgetPlexToken() {
+  plexToken = null;
+}
+
+// --- Guide listings ------------------------------------------------------------------------------
+
+const clip = (value: unknown, max: number) => (typeof value === 'string' && value.trim() ? value.trim().slice(0, max) : undefined);
+
+async function plutoListings(ids: string[], startsAt: number, endsAt: number): Promise<Map<string, LiveProgramme[]>> {
+  const out = new Map<string, LiveProgramme[]>();
+  if (!ids.length) return out;
+  const boot = await plutoBoot();
+  const params = new URLSearchParams({
+    start: new Date(startsAt).toISOString(), channelIds: ids.join(','), duration: String(Math.ceil((endsAt - startsAt) / 60_000)),
+  });
+  const res = await fetch(`https://service-channels.clusters.pluto.tv/v2/guide/timelines?${params}`, {
+    headers: { Authorization: `Bearer ${boot.sessionToken}`, 'User-Agent': DESKTOP_UA }, signal: AbortSignal.timeout(8000),
+  });
+  if (!res.ok) throw new Error(`Pluto TV answered ${res.status}.`);
+  const body = await res.json() as { data?: Array<{ channelId?: string; timelines?: Array<{ _id?: string; start?: string; stop?: string; title?: string; episode?: { description?: string; name?: string } }> }> };
+  for (const entry of body.data ?? []) {
+    if (!entry.channelId) continue;
+    out.set(entry.channelId, (entry.timelines ?? []).flatMap((item) => {
+      const start = Date.parse(item.start ?? '');
+      const stop = Date.parse(item.stop ?? '');
+      const title = clip(item.title, 180);
+      if (!title || !Number.isFinite(start) || !(stop > start)) return [];
+      const episode = clip(item.episode?.name, 120);
+      return [{
+        id: item._id ?? String(start), title, startsAt: start, endsAt: stop,
+        description: [episode && episode !== title ? episode : undefined, clip(item.episode?.description, 400)].filter(Boolean).join(' — ') || undefined,
+      }];
+    }));
+  }
+  return out;
+}
+
+async function plexListings(gridKey: string, startsAt: number, endsAt: number): Promise<LiveProgramme[]> {
+  const days = [...new Set([startsAt, endsAt - 1].map((time) => new Date(time).toISOString().slice(0, 10)))];
+  const token = await plexAnonymousToken();
+  const lists = await Promise.all(days.map(async (date) => {
+    const res = await fetch(`https://epg.provider.plex.tv/grid?channelGridKey=${encodeURIComponent(gridKey)}&date=${date}`, {
+      headers: { Accept: 'application/json', 'X-Plex-Token': token }, signal: AbortSignal.timeout(8000),
+    });
+    if (res.status === 401) forgetPlexToken();
+    if (!res.ok) throw new Error(`Plex answered ${res.status}.`);
+    const body = await res.json() as { MediaContainer?: { Metadata?: Array<{ title?: string; grandparentTitle?: string; summary?: string; ratingKey?: string; Media?: Array<{ beginsAt?: number; endsAt?: number }> }> } };
+    return (body.MediaContainer?.Metadata ?? []).flatMap((item) => (item.Media ?? []).flatMap((media) => {
+      const start = (media.beginsAt ?? 0) * 1000;
+      const stop = (media.endsAt ?? 0) * 1000;
+      const show = clip(item.grandparentTitle, 180);
+      const title = show ?? clip(item.title, 180);
+      if (!title || !(stop > start) || stop <= startsAt || start >= endsAt) return [];
+      return [{
+        id: `${item.ratingKey ?? 'plex'}:${start}`, title, startsAt: start, endsAt: stop,
+        description: [show ? clip(item.title, 120) : undefined, clip(item.summary, 400)].filter(Boolean).join(' — ') || undefined,
+      }];
+    }));
+  }));
+  return lists.flat();
+}
+
+/** Whether a Free US TV channel has a service that publishes listings (Pluto TV or Plex). */
+export function fastHasListings(channelId: string): boolean {
+  const channel = lineupCache?.lineup?.byId.get(channelId);
+  return Boolean(channel?.sources.some(([service, , grid]) => service === 'pluto' || (service === 'plex' && grid)));
+}
+
+/**
+ * Listings for these channels (ids without the addon prefix) from Pluto TV or Plex. One Pluto
+ * request covers every channel; Plex is asked per channel. Cached for ten minutes.
+ */
+export async function fastListings(env: AppBindings, ids: string[], startsAt: number, endsAt: number, ctx?: ExecutionContext): Promise<Map<string, LiveProgramme[]>> {
+  const out = new Map<string, LiveProgramme[]>();
+  const lineup = await fastLineup(env);
+  if (!lineup) return out;
+  const pending: FastChannel[] = [];
+  for (const id of ids) {
+    const cached = await getEdgeCache<LiveProgramme[]>(`live:fast-guide:v1:${id}:${startsAt}`);
+    if (cached) out.set(id, cached);
+    else if (lineup.byId.has(id)) pending.push(lineup.byId.get(id)!);
+  }
+  const plutoIds = new Map<string, string>();
+  const plex: Array<[string, string]> = [];
+  for (const channel of pending) {
+    const pluto = channel.sources.find(([service]) => service === 'pluto');
+    const plexSource = channel.sources.find(([service, , grid]) => service === 'plex' && grid);
+    if (pluto) plutoIds.set(pluto[1], channel.id);
+    else if (plexSource) plex.push([channel.id, plexSource[2]!]);
+  }
+  const [pluto, plexLists] = await Promise.all([
+    plutoListings([...plutoIds.keys()], startsAt, endsAt).catch(() => new Map<string, LiveProgramme[]>()),
+    Promise.all(plex.map(([id, grid]) => plexListings(grid, startsAt, endsAt).then((list) => [id, list] as const).catch(() => null))),
+  ]);
+  const found: Array<[string, LiveProgramme[]]> = [
+    ...[...pluto].flatMap(([plutoId, list]) => (plutoIds.has(plutoId) ? [[plutoIds.get(plutoId)!, list] as [string, LiveProgramme[]]] : [])),
+    ...plexLists.filter((entry): entry is readonly [string, LiveProgramme[]] => entry !== null).map(([id, list]) => [id, list] as [string, LiveProgramme[]]),
+  ];
+  for (const [id, list] of found) {
+    out.set(id, list);
+    await setEdgeCache(`live:fast-guide:v1:${id}:${startsAt}`, list, 10 * 60, ctx);
+  }
+  return out;
+}

@@ -16,7 +16,8 @@
     "cf-typegen": "npm --workspace=@arrflix/api run cf-typegen",
     "db:migrate:local": "npm --workspace=@arrflix/api run db:migrate:local",
     "db:migrate:remote": "npm --workspace=@arrflix/api run db:migrate:remote",
-    "deploy": "npm run build && (npm run db:migrate:remote || echo The database is created by the first deploy; migrating after it.) && npm --workspace=@arrflix/api run deploy && npm run db:migrate:remote"
+    "deploy": "npm run build && (npm run db:migrate:remote || echo The database is created by the first deploy; migrating after it.) && npm --workspace=@arrflix/api run deploy && npm run db:migrate:remote && (npm run live:lineup || echo Free US TV lineup not updated; live TV keeps the previous lineup.)",
+    "live:lineup": "npm --workspace=@arrflix/api run live:lineup"
   },
   "devDependencies": {
     "typescript": "^5.9.3"

@@ -118,6 +118,21 @@ If Cloudflare Access protects your site and you use Google Cast, create a separa
 
 Arrflix searches Torrentio, StremThru, TorrentsDB, Knaben, Torrents-CSV, Zilean (hashes Debrid Media Manager users have cached), TorBox's own search (with TorBox) and, for anime, Nyaa, SubsPlease and TokyoTosho. Set `TORRENTSDB_URL` or `ZILEAN_URL` to use your own instance, or to `off` to skip one. Releases your debrid service doesn't have yet are added to it and downloaded. The public Comet and MediaFusion instances refuse unconfigured requests; to include them, configure your own and set `COMET_URL` / `MEDIAFUSION_URL` to the addon URL (the part before `/manifest.json`).
 
+### Live TV (optional)
+
+Live TV has two built-in sources:
+
+- **Free US TV**: the US channels of Samsung TV Plus, Plex, The Roku Channel and Pluto TV, which are
+  free, ad-supported services streaming their own US feeds (mostly 1080p), with guide listings from
+  Pluto TV and Plex. Channel data comes from [i.mjh.nz](https://github.com/matthuisman/i.mjh.nz).
+  `npm run deploy` rebuilds the lineup; `npm run live:lineup` refreshes it on its own
+  (`npm run live:lineup:local --workspace=@arrflix/api` for local development).
+- **USA TV Next** (`LIVE_TV_ADDONS` in `apps/api/wrangler.jsonc`): community-collected streams,
+  including cable networks. English profiles only get its US and English-language feeds.
+
+More Stremio addons with `tv` catalogs can be added under Admin → Live TV, along with an XMLTV
+guide feed. Each profile picks channel language, minimum quality and categories in Live TV settings.
+
 ## Reaching a local media server
 
 The Cloudflare Worker has to reach Jellyfin over the internet. The simplest safe way is a [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/get-started/create-remote-tunnel/): install `cloudflared` next to Jellyfin, publish it on a hostname such as `jellyfin.example.com`, and set `JELLYFIN_URL` to that address. Requests and Radarr/Sonarr work the same way. Library playback is proxied through the Worker, so it uses Cloudflare bandwidth. If your library is large or your upload is slow, the Docker self-host keeps everything on your network.

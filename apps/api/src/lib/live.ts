@@ -5,6 +5,7 @@ import {
 } from '@arrflix/shared';
 import type { AppBindings } from '../types';
 import { getEdgeCache, setEdgeCache } from './edgeCache';
+import { FAST_MANIFEST_ID, fastAddon, fastAddonJson, forgetPlexToken, isFastUrl, resolveFastMedia } from './liveFast';
 
 /**
  * Live TV through Stremio-compatible addons: any addon that publishes `tv` catalogs (Pluto TV,
@@ -134,10 +135,21 @@ export async function listLiveAddons(env: AppBindings, includeDisabled = false):
     if (!manifestUrl || addons.some((addon) => addon.manifestUrl === manifestUrl)) continue;
     addons.push({ id: `e${await shortHash(manifestUrl)}`, name: new URL(manifestUrl).hostname, manifestUrl, enabled: true, builtIn: true });
   }
+  // Free US TV (official US streams from free services) comes first when its lineup is built.
+  const fast = await fastAddon(env);
+  if (fast) addons.unshift(fast);
   return addons;
 }
 
 async function fetchJson<T>(url: string): Promise<T> {
+  const parsed = new URL(url);
+  if (isFastUrl(parsed)) {
+    try {
+      return await fastAddonJson(parsed) as T;
+    } catch (error) {
+      throw new LiveError(error instanceof Error ? error.message : 'Free US TV is unavailable.');
+    }
+  }
   const res = await fetch(url, {
     headers: { Accept: 'application/json', 'User-Agent': 'Arrflix/1.0' },
     signal: AbortSignal.timeout(ADDON_TIMEOUT_MS),
@@ -254,12 +266,21 @@ export async function liveGuideLineup(env: AppBindings, prefs?: PlaybackPreferen
     return { addon, manifest, catalogs: manifest ? tvCatalogs(manifest) : [] };
   }));
   if (addons.length && manifests.every(({ manifest }) => !manifest)) throw new LiveError('Live TV sources are unavailable right now.');
-  const usaTv = manifests.filter(({ manifest }) => manifest?.id === USA_TV_NEXT_ID);
+  const usaTv = manifests.filter(({ manifest }) => manifest?.id === FAST_MANIFEST_ID || manifest?.id === USA_TV_NEXT_ID);
   const wanted = usaTv.flatMap(({ addon, catalogs }) => catalogs.filter(listable).map((catalog) => ({ addon, catalog }))).slice(0, MAX_ROWS);
   const lists = await Promise.all(wanted.map(({ addon, catalog }) => fetchLineup(addon, catalog, ctx).catch(() => null)));
   if (lists.length && lists.every((list) => !list)) throw new LiveError('Live TV channel catalogs are unavailable right now.');
   const unique = new Map<string, LiveChannel>();
-  for (const list of lists) for (const channel of list ?? []) unique.set(channel.id, channel);
+  // A channel both sources carry is listed once, from the first source (Free US TV's official feed).
+  const names = new Set<string>();
+  for (const list of lists) {
+    for (const channel of list ?? []) {
+      const name = channel.name.toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (unique.has(channel.id) || names.has(name)) continue;
+      names.add(name);
+      unique.set(channel.id, channel);
+    }
+  }
   const sources = usaTv.flatMap(({ addon, manifest, catalogs }) => manifest?.behaviorHints?.epgProvider
     ? catalogs.filter((catalog) => supportsExtra(catalog, 'date')).map((catalog) => ({ addon, catalog }))
     : []);
@@ -346,6 +367,7 @@ export function streamRegion(url: string): StreamRegion {
   try { parsed = new URL(url); } catch { return 'unknown'; }
   const host = parsed.hostname.toLowerCase();
   if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) || host.startsWith('[')) return 'ip';
+  if (isFastUrl(parsed)) return 'us'; // Free US TV: the services' own US feeds.
   if (FOREIGN_SERVICE.test(host)) return 'foreign';
   // Samsung TV Plus IDs start with the country: stvp-USBA…, stvp-DEBD…, stvp-GBBD….
   const samsung = /stvp-([A-Z]{2})/.exec(parsed.pathname)?.[1];
@@ -404,7 +426,7 @@ function forLanguage(stream: UsableStream, probe: StreamProbe | null, language: 
 // ---------------------------------------------------------------------------------------------
 // Profile preferences: language, hidden categories, and minimum quality.
 
-const SPANISH = /\b(latino|spanish|español|espanol|hispan[a-z]*|en español|telemundo|univision|unimás|unimas|galavisi[oó]n|estrella tv|azteca|cine latino)\b/i;
+const SPANISH = /\b(latino|spanish|español|espanol|hispan[a-z]*|en español|telemundo|univision|unimás|unimas|galavisi[oó]n|estrella tv|azteca|cine latino|noticias|deportes|novelas|pel[ií]culas|televisa)\b/i;
 
 export function isSpanishChannel(channel: Pick<LiveChannel, 'name' | 'genres'>): boolean {
   return SPANISH.test(channel.name) || channel.genres.some((genre) => SPANISH.test(genre));
@@ -726,8 +748,9 @@ function streamIdentity(url: string, headers?: Record<string, string>): string {
   return JSON.stringify([url, entries]);
 }
 
-// Six channels per guide page: 4 media requests each, plus schedules, stays under 50 subrequests.
-const GUIDE_MEDIA_REQUESTS_PER_CHANNEL = 4;
+// Six channels per guide page at up to 5 media requests each (a redirect such as jmp2.uk, the
+// playlist, a variant and a segment), plus schedules, stays under 50 subrequests.
+const GUIDE_MEDIA_REQUESTS_PER_CHANNEL = 5;
 const GUIDE_PLAYABLE_TTL_MS = 60_000;
 const GUIDE_RETRY_MS = 30_000;
 
@@ -1001,6 +1024,12 @@ function headersForUrl(headers: Record<string, string> | undefined, from: string
 async function fetchMedia(url: string, provided?: Record<string, string>, signal?: AbortSignal, range?: string, budget?: GuideProbeBudget) {
   let target = liveHttpUrl(url);
   let requestHeaders = provided;
+  if (isFastUrl(target)) {
+    // Free US TV links stand for a Pluto session or a Plex token, created here and never sent out.
+    const real = await resolveFastMedia(target);
+    target = liveHttpUrl(real.url);
+    requestHeaders = { ...(real.headers ?? {}), ...(provided ?? {}) };
+  }
   for (let hop = 0; hop < 5; hop++) {
     if (budget) {
       if (budget.left === 0) {
@@ -1012,6 +1041,7 @@ async function fetchMedia(url: string, provided?: Record<string, string>, signal
     const headers = new Headers({ 'User-Agent': BROWSER_UA, ...requestHeaders });
     if (range && /^bytes=(?:\d+-\d*|-\d+)$/.test(range)) headers.set('Range', range);
     const response = await fetch(target.toString(), { headers, redirect: 'manual', signal });
+    if (response.status === 401 && target.hostname === 'epg.provider.plex.tv') forgetPlexToken();
     const location = response.headers.get('location');
     if (!location || !REDIRECT_STATUS.has(response.status)) return { response, url: target.toString(), requestHeaders };
     void response.body?.cancel().catch(() => undefined);

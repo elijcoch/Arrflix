@@ -11,7 +11,9 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "db:migrate:local": "wrangler d1 migrations apply arrflix-db --local",
-    "db:migrate:remote": "wrangler d1 migrations apply arrflix-db --remote"
+    "db:migrate:remote": "wrangler d1 migrations apply arrflix-db --remote",
+    "live:lineup": "node scripts/live-lineup.mjs",
+    "live:lineup:local": "node scripts/live-lineup.mjs --local"
   },
   "dependencies": {
     "@arrflix/shared": "*",
