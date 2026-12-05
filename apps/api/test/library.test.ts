@@ -105,6 +105,24 @@ describe('media server library', () => {
     expect(body).toMatchObject({ status: 'ready', provider: 'jellyfin', mediaType: 'library' });
   });
 
+  it('plays the library copy first when it has the profile\'s language, and still lists releases', async () => {
+    mockServices((url) => {
+      if (url.hostname === 'torrentio.strem.fun') {
+        return Response.json({ streams: [{ name: 'Torrentio\n1080p', title: 'The.Matrix.1999.1080p.BluRay.x264-GRP.mkv\n👤 80 💾 9 GB', infoHash: 'ab'.repeat(20) }] });
+      }
+      if (url.hostname !== 'api.themoviedb.org' && url.origin !== JF) {
+        return url.pathname.includes('checkcached') || url.hostname.includes('torbox')
+          ? Response.json({ success: true, data: [] })
+          : Response.json(url.hostname === 'api.knaben.org' ? { hits: [] } : url.pathname.startsWith('/dmm') ? [] : { streams: [] });
+      }
+      return undefined;
+    });
+    const res = await call('/api/stream/resolve', { method: 'POST', body: JSON.stringify({ tmdbId: 603, mediaType: 'movie' }) }, { TORBOX_API_KEY: 'tb-key' });
+    const body = await res.json<StreamResolveReadyResponse>();
+    expect(body).toMatchObject({ status: 'ready', provider: 'jellyfin', mediaType: 'library' });
+    expect(body.alternatives.map((source) => source.title)).toContain('The.Matrix.1999.1080p.BluRay.x264-GRP.mkv');
+  });
+
   it('plays a scoped library playlist and ranges on a receiver without an Arrflix session', async () => {
     mockServices((url, init) => {
       if (url.pathname === '/Videos/abc123/main.m3u8') {

@@ -135,11 +135,12 @@ streamRoutes.post('/stream/resolve', async (c) => {
 
   const audioLanguages = audioLanguagesForTitle(profileMode.preferences, details?.originalLanguage, resolvedIsAnime);
 
-  // The owner's own media server wins (instant, full quality, no debrid slot used) unless its copy
-  // lacks the profile's audio language and a debrid service can look for one that has it. Then the
-  // library copy is still offered as a source.
+  // The owner's own media server copy plays first (full quality, no debrid slot used) when it has the
+  // profile's audio language. Release sources are still searched so there's always a choice, and a
+  // release in the right language wins when the library copy doesn't have it.
   let librarySource: StreamSource | null = null;
   let libraryMatch: Awaited<ReturnType<typeof findLibraryMatch>> = null;
+  let libraryFirst = false;
   if (libraryEnabled) {
     const match = await findLibraryMatch(c.env, {
       mediaType: body.mediaType, tmdbId: body.tmdbId, title, season: body.season, episode: body.episode,
@@ -149,11 +150,14 @@ streamRoutes.post('/stream/resolve', async (c) => {
     });
     librarySource = match ? libraryStreamSource(match) : null;
     libraryMatch = match;
-    const libraryLanguages = match ? libraryAudioLanguages(match) : null;
-    const libraryHasPreferredAudio = !libraryLanguages || !audioLanguages[0] || libraryLanguages.includes(audioLanguages[0]);
-    if (match && librarySource && (
-      body.preferredSourceId === librarySource.id || (!body.preferredSourceId && (libraryHasPreferredAudio || !provider))
-    )) {
+    // Files that don't label their audio are assumed to be in the title's original language, the
+    // same rule release ranking uses for untagged releases (so an unlabeled anime file is Japanese).
+    const libraryLanguages = match ? (libraryAudioLanguages(match) ?? [details?.originalLanguage ?? 'und']) : [];
+    const libraryHasPreferredAudio = !audioLanguages[0] || libraryLanguages.includes(audioLanguages[0]);
+    libraryFirst = Boolean(match && librarySource && (
+      body.preferredSourceId === librarySource.id || (!body.preferredSourceId && libraryHasPreferredAudio)
+    ));
+    if (match && librarySource && !provider) {
       return c.json(await libraryReadyResponse(c.env, match, librarySource, audioLanguages));
     }
     if (!provider) {
@@ -206,6 +210,9 @@ streamRoutes.post('/stream/resolve', async (c) => {
     resolveEpisodeIdentity(scrapeQuery, ctx),
   ]);
 
+  if (libraryFirst && libraryMatch && librarySource) {
+    return c.json(await libraryReadyResponse(c.env, libraryMatch, librarySource, audioLanguages, ranked));
+  }
   if (ranked.length === 0 && libraryMatch && librarySource) {
     return c.json(await libraryReadyResponse(c.env, libraryMatch, librarySource, audioLanguages));
   }
@@ -381,6 +388,7 @@ async function libraryReadyResponse(
   match: NonNullable<Awaited<ReturnType<typeof findLibraryMatch>>>,
   source: StreamSource,
   audioLanguages: string[],
+  alternatives: StreamSource[] = [],
 ): Promise<StreamResolveReadyResponse> {
   const playbackUrl = await libraryPlaybackUrl(env, match, audioLanguages);
   return {
@@ -390,7 +398,7 @@ async function libraryReadyResponse(
     playbackFormat: 'hls',
     castPlaybackUrl: await createCastPlaybackUrl(env, playbackUrl),
     selectedSource: source,
-    alternatives: [],
+    alternatives,
     downloadId: match.itemId,
     fileId: match.mediaSource.Id,
     mediaType: 'library',
