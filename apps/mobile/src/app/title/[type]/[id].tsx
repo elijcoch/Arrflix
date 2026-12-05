@@ -53,6 +53,18 @@ function TitleDetails({ id, type, target }: { id: number; type: MediaType; targe
   const { title, history } = data;
   const saved = localSaved ?? data.saved;
   const movieResume = canResume(history[0]);
+  // For shows, the main button continues where this profile left off (or the episode it was opened
+  // for), otherwise starts the first episode of the first regular season.
+  const firstSeason = (title.seasons ?? []).filter((season) => season.episodeCount > 0)
+    .find((season) => season.seasonNumber > 0)?.seasonNumber ?? title.seasons?.[0]?.seasonNumber;
+  const resumeEntry = history.find((entry) => entry.season !== null && entry.episode !== null && canResume(entry));
+  const showTarget = type !== 'tv' ? null
+    : target ? { ...target, resume: canResume(history.find((entry) => entry.season === target.season && entry.episode === target.episode)) }
+      : resumeEntry ? { season: resumeEntry.season!, episode: resumeEntry.episode!, resume: true }
+        : firstSeason !== undefined ? { season: firstSeason, episode: 1, resume: false } : null;
+  const showProgress = showTarget?.resume
+    ? history.find((entry) => entry.season === showTarget.season && entry.episode === showTarget.episode)
+    : undefined;
   // Nothing can stream before release, so show the date instead of Play.
   const upcoming = upcomingReleaseLabel(title.releaseDate);
 
@@ -92,6 +104,14 @@ function TitleDetails({ id, type, target }: { id: number; type: MediaType; targe
         {upcoming ? <Button label="Search for an early copy" icon="search" onPress={() => router.push(type === 'movie' ? playerHref(title) : playerHref(title, 1, 1))} /> : null}
         {type === 'movie' && !upcoming ? <Button label={movieResume ? 'Resume' : 'Play'} icon="play" variant="light" onPress={() => router.push(playerHref(title))} /> : null}
         {type === 'movie' && movieResume ? <Progress value={watchedFraction(history[0])} /> : null}
+        {showTarget && !upcoming ? (
+          <Button
+            label={`${showTarget.resume ? 'Resume' : 'Play'} S${showTarget.season} E${showTarget.episode}`}
+            icon="play" variant="light"
+            onPress={() => router.push(playerHref(title, showTarget.season, showTarget.episode))}
+          />
+        ) : null}
+        {showProgress ? <Progress value={watchedFraction(showProgress)} /> : null}
         <Button label={saved ? 'Remove from My List' : 'Add to My List'} icon={saved ? 'checkmark' : 'add'} disabled={saving} onPress={() => void toggleList()} />
         {saveError || error ? <Text style={text.error} accessibilityRole="alert">{saveError || error}</Text> : null}
         {title.overview ? <Text style={styles.overview}>{title.overview}</Text> : null}
@@ -129,8 +149,6 @@ function Episodes({ title, history, target }: { title: MediaDetails; history: Wa
     selected === undefined ? Promise.resolve(null) : api.season(title.id, selected, signal), [api, title.id, selected]);
   const { data, error, refresh } = useResource(load);
   const episodes = data?.seasonNumber === selected ? data?.episodes : undefined;
-  const featuredEpisode = target?.season === selected ? target?.episode : recent?.season === selected ? recent?.episode : undefined;
-  const feature = episodes?.find((episode) => episode.episodeNumber === featuredEpisode) ?? episodes?.[0];
   const progressFor = (number: number) => history.find((entry) => entry.season === selected && entry.episode === number);
 
   if (!seasons.length) return <Empty title="No episodes available" />;
@@ -150,7 +168,6 @@ function Episodes({ title, history, target }: { title: MediaDetails; history: Wa
           </Pressable>
         ))}
       </ScrollView>
-      {feature ? <Button label={canResume(progressFor(feature.episodeNumber)) ? `Resume E${feature.episodeNumber}` : `Play E${feature.episodeNumber}`} icon="play" variant="light" onPress={() => router.push(playerHref(title, feature.seasonNumber, feature.episodeNumber))} /> : null}
       {error ? <Empty title="Couldn’t load episodes" message={error} action={refresh} /> : !episodes ? <Loading label="Loading episodes" />
         : !episodes.length ? <Empty title="No episodes in this season" /> : episodes.map((episode) => {
           const progress = progressFor(episode.episodeNumber);
