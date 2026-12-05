@@ -133,6 +133,9 @@ export function VideoPlayer({
   const hlsRef = useRef<Hls | null>(null);
   const castRequestRef = useRef<AbortController | null>(null);
   const unwatchCastRef = useRef<(() => void) | null>(null);
+  // While casting, the TV's position is the real one (the local video is paused).
+  const castingRef = useRef(false);
+  const castPosition = useRef(0);
   const hideChromeTimerRef = useRef<number | null>(null);
   const activeHashRef = useRef<string | null>(null);
   const resolveRequest = useRef(0);
@@ -448,6 +451,8 @@ export function VideoPlayer({
   const syncHistory = useCallback(
     (keepalive = false) => {
       const video = videoRef.current;
+      // The cast tracker saves the TV's position; the paused local video would overwrite it.
+      if (castingRef.current) return;
       if (!video || attachedTarget.current !== targetKey || !Number.isFinite(video.currentTime)) return;
       const progressSeconds = Math.floor(video.currentTime);
       const durationSeconds = Math.floor(video.duration || 0);
@@ -881,6 +886,7 @@ export function VideoPlayer({
   useEffect(() => {
     setCastStatus(null);
     setCasting(false);
+    castingRef.current = false;
     setCastPending(false);
     return () => {
       castRequestRef.current?.abort();
@@ -1499,6 +1505,33 @@ export function VideoPlayer({
     video?.webkitShowPlaybackTargetPicker?.();
   };
 
+  /**
+   * Save the TV's position to watch history (Continue Watching on every device). Built from this
+   * title's details up front, so it keeps working if the player closes while the TV plays on.
+   */
+  const castHistory = {
+    profileId,
+    tmdbId: target.item.id,
+    mediaType: target.item.mediaType,
+    season: target.season ?? null,
+    episode: target.episode ?? null,
+    title: target.item.title,
+    posterPath: target.item.posterPath,
+    backdropPath: target.item.backdropPath,
+    episodeName: target.episodeName ?? null,
+  };
+  const saveCastProgress = (() => {
+    const history = castHistory;
+    const fallbackDuration = Math.floor(videoRef.current?.duration || 0);
+    const hash = activeHashRef.current;
+    return (seconds: number, total: number, final: boolean) => {
+      castPosition.current = seconds;
+      const durationSeconds = Math.floor(total) || fallbackDuration;
+      api.saveWatchHistory({ ...history, progressSeconds: Math.floor(seconds), durationSeconds }, final).catch(() => {});
+      api.sendStreamHeartbeat(hash);
+    };
+  })();
+
   const handleCast = async () => {
     if (!playbackUrl || castRequestRef.current) return;
     if (casting) {
@@ -1545,9 +1578,16 @@ export function VideoPlayer({
         onLoading: () => setCastStatus('Starting playback on TV…'),
         onStopped: (failed) => {
           unwatchCastRef.current = null;
+          castingRef.current = false;
           setCasting(false);
           setCastStatus(failed ? 'The TV stopped playing this stream. Try another source.' : null);
+          // Carry on here from where the TV was.
+          const video = videoRef.current;
+          if (video && castPosition.current > 0 && Number.isFinite(video.duration)) {
+            video.currentTime = Math.min(castPosition.current, Math.max(0, video.duration - 1));
+          }
         },
+        onProgress: saveCastProgress,
       });
       if (request.signal.aborted) {
         unwatch?.();
@@ -1555,6 +1595,7 @@ export function VideoPlayer({
       }
       if (unwatch) {
         unwatchCastRef.current = unwatch;
+        castingRef.current = true;
         videoRef.current?.pause();
         setCasting(true);
       }

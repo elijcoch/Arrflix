@@ -1,7 +1,9 @@
 ﻿interface CastMediaStatus {
-  media: { contentId: string } | null;
+  media: { contentId: string; duration?: number | null } | null;
   playerState: string;
   idleReason?: string;
+  currentTime?: number;
+  getEstimatedTime?(): number;
   addUpdateListener(listener: (alive: boolean) => void): void;
   removeUpdateListener(listener: (alive: boolean) => void): void;
 }
@@ -242,6 +244,11 @@ export async function castMediaUrl(params: {
   signal: AbortSignal;
   onLoading: () => void;
   onStopped: (failed: boolean) => void;
+  /**
+   * The TV's playback position, every few seconds and once more when casting ends (`final`).
+   * Keeps reporting after the returned unwatch is called (the player closed while the TV plays).
+   */
+  onProgress?: (seconds: number, duration: number, final: boolean) => void;
 }): Promise<(() => void) | null> {
   const context = castContext;
   if (!context) {
@@ -295,7 +302,60 @@ export async function castMediaUrl(params: {
   };
   media.addUpdateListener(onMediaUpdate);
   context.addEventListener(eventType, onSessionUpdate);
+  if (params.onProgress) trackCastProgress(context, session, params.url, params.onProgress);
   return unwatch;
+}
+
+const CAST_PROGRESS_INTERVAL_MS = 10_000;
+let castProgressTracker: (() => void) | null = null;
+
+/**
+ * Reports the TV's position for the cast media `url` until it stops playing it: the session
+ * disconnects, the TV goes idle, or something else is cast. One tracker at a time.
+ */
+function trackCastProgress(context: CastContext, session: CastSession, url: string, report: NonNullable<Parameters<typeof castMediaUrl>[0]['onProgress']>) {
+  castProgressTracker?.();
+  let seconds = -1;
+  let duration = 0;
+  let reported = -1;
+  const read = () => {
+    const media = session.getMediaSession();
+    if (!media || media.media?.contentId !== url) return null;
+    return media;
+  };
+  const sample = () => {
+    const media = read();
+    if (!media) return false;
+    if (media.playerState === 'IDLE') {
+      // Played to the end: record it as finished rather than the position the TV resets to.
+      if (media.idleReason === 'FINISHED' && duration > 0) seconds = duration;
+      return false;
+    }
+    const time = media.getEstimatedTime?.() ?? media.currentTime ?? 0;
+    if (Number.isFinite(time) && time > 0) seconds = time;
+    const total = media.media?.duration;
+    if (typeof total === 'number' && Number.isFinite(total) && total > 0) duration = total;
+    return true;
+  };
+  const tick = () => {
+    const alive = getConnectedSession(context) === session && sample();
+    if (!alive) {
+      stop();
+      return;
+    }
+    if (seconds > 0 && Math.abs(seconds - reported) >= 1) {
+      reported = seconds;
+      report(seconds, duration, false);
+    }
+  };
+  const interval = window.setInterval(tick, CAST_PROGRESS_INTERVAL_MS);
+  const stop = () => {
+    window.clearInterval(interval);
+    if (castProgressTracker === stop) castProgressTracker = null;
+    if (seconds > 0) report(seconds, duration, true);
+  };
+  castProgressTracker = stop;
+  sample();
 }
 
 export async function showCastPicker() {
