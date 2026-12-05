@@ -112,7 +112,7 @@ export function Navbar({
       <header className="site-header fixed inset-x-0 top-0 z-40">
         <div
           aria-hidden="true"
-          className="site-header-scrim pointer-events-none absolute inset-0 -z-10"
+          className="scrim-top site-header-scrim pointer-events-none absolute inset-0 -z-10"
         />
         <div className="catalog-container mx-auto flex h-16 items-center justify-between gap-3 md:grid md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] md:gap-4">
           <button

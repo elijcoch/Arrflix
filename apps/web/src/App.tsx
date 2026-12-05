@@ -529,19 +529,21 @@ export function App() {
     });
   };
 
+  const historyMediaItem = (hist: WatchHistoryItem): MediaItem => ({
+    id: hist.tmdbId,
+    mediaType: hist.mediaType,
+    title: hist.title || `Title #${hist.tmdbId}`,
+    overview: '',
+    posterPath: hist.posterPath ?? null,
+    backdropPath: hist.backdropPath ?? null,
+    releaseDate: null,
+    voteAverage: 0,
+    genreIds: [],
+    originalLanguage: 'en',
+  });
+
   const handleResumeHistory = (hist: WatchHistoryItem) => {
-    const item: MediaItem = {
-      id: hist.tmdbId,
-      mediaType: hist.mediaType,
-      title: hist.title || `Title #${hist.tmdbId}`,
-      overview: '',
-      posterPath: hist.posterPath ?? null,
-      backdropPath: hist.backdropPath ?? null,
-      releaseDate: null,
-      voteAverage: 0,
-      genreIds: [],
-      originalLanguage: 'en',
-    };
+    const item = historyMediaItem(hist);
     handleLaunchPlay({
       item,
       season: hist.season ?? undefined,
@@ -821,7 +823,7 @@ export function App() {
                   {historyStatus === 'error' ? (
                     <div className="catalog-container"><ResourceNotice message="Continue Watching couldn’t load." onRetry={() => void loadHistory(activeProfile.id)} /></div>
                   ) : (
-                    <ContinueWatchingRow items={continueWatching} pendingItems={pendingItems} onResume={handleResumeHistory} onRemove={handleRemoveHistory} />
+                    <ContinueWatchingRow items={continueWatching} pendingItems={pendingItems} onResume={handleResumeHistory} onRemove={handleRemoveHistory} onDetails={(hist) => handleOpenTitle(historyMediaItem(hist))} />
                   )}
                   {myListMediaItems.length > 0 && (
                     <MediaRow
@@ -921,6 +923,14 @@ export function App() {
               });
             }}
             onSwitchTarget={(next) => setPlayerTarget(next)}
+            onShowDetails={() => {
+              const item = playerTarget.item;
+              setPlayerTarget(null);
+              void loadHistory(activeProfile.id, true);
+              detailOpener.current = playerOpener.current;
+              playerOpener.current = null;
+              setDetailsItem(item);
+            }}
           />
         </Suspense>
       )}

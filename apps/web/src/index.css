@@ -161,13 +161,74 @@ dialog.title-details-dialog:modal {
 .catalog-shell { padding-bottom: calc(5rem + var(--safe-bottom)); }
 .page-top { padding-top: calc(6rem + var(--safe-top)); }
 .fixed-header-inset, .site-header { padding-top: var(--safe-top); }
-.site-header-scrim {
-  background: linear-gradient(
-    to bottom var(--in-oklab),
-    rgb(0 0 0 / 85%) 0%,
-    rgb(0 0 0 / 45%) 50%,
-    rgb(0 0 0 / 0%) 100%
-  );
+@layer components {
+/*
+ * Eased scrims: a plain two- or three-stop gradient has visible bands and a hard edge where it
+ * stops. These follow an ease-in-out curve over 16 stops so the fade melts into the picture.
+ * Set --scrim-rgb (an "r g b" triplet) and --scrim-alpha to tint them.
+ */
+.scrim-top, .scrim-bottom, .scrim-left {
+  --scrim-rgb: 0 0 0;
+  --scrim-alpha: .9;
+}
+.scrim-top { background: linear-gradient(
+    to bottom,
+    rgb(var(--scrim-rgb) / calc(var(--scrim-alpha) * 1)) 0%,
+    rgb(var(--scrim-rgb) / calc(var(--scrim-alpha) * 0.987)) 8.1%,
+    rgb(var(--scrim-rgb) / calc(var(--scrim-alpha) * 0.951)) 15.5%,
+    rgb(var(--scrim-rgb) / calc(var(--scrim-alpha) * 0.896)) 22.5%,
+    rgb(var(--scrim-rgb) / calc(var(--scrim-alpha) * 0.825)) 29%,
+    rgb(var(--scrim-rgb) / calc(var(--scrim-alpha) * 0.741)) 35.3%,
+    rgb(var(--scrim-rgb) / calc(var(--scrim-alpha) * 0.648)) 41.2%,
+    rgb(var(--scrim-rgb) / calc(var(--scrim-alpha) * 0.55)) 47.1%,
+    rgb(var(--scrim-rgb) / calc(var(--scrim-alpha) * 0.45)) 52.9%,
+    rgb(var(--scrim-rgb) / calc(var(--scrim-alpha) * 0.352)) 58.8%,
+    rgb(var(--scrim-rgb) / calc(var(--scrim-alpha) * 0.259)) 64.7%,
+    rgb(var(--scrim-rgb) / calc(var(--scrim-alpha) * 0.175)) 71%,
+    rgb(var(--scrim-rgb) / calc(var(--scrim-alpha) * 0.104)) 77.5%,
+    rgb(var(--scrim-rgb) / calc(var(--scrim-alpha) * 0.049)) 84.5%,
+    rgb(var(--scrim-rgb) / calc(var(--scrim-alpha) * 0.013)) 91.9%,
+    rgb(var(--scrim-rgb) / calc(var(--scrim-alpha) * 0)) 100%
+  ); }
+.scrim-bottom { background: linear-gradient(
+    to top,
+    rgb(var(--scrim-rgb) / calc(var(--scrim-alpha) * 1)) 0%,
+    rgb(var(--scrim-rgb) / calc(var(--scrim-alpha) * 0.987)) 8.1%,
+    rgb(var(--scrim-rgb) / calc(var(--scrim-alpha) * 0.951)) 15.5%,
+    rgb(var(--scrim-rgb) / calc(var(--scrim-alpha) * 0.896)) 22.5%,
+    rgb(var(--scrim-rgb) / calc(var(--scrim-alpha) * 0.825)) 29%,
+    rgb(var(--scrim-rgb) / calc(var(--scrim-alpha) * 0.741)) 35.3%,
+    rgb(var(--scrim-rgb) / calc(var(--scrim-alpha) * 0.648)) 41.2%,
+    rgb(var(--scrim-rgb) / calc(var(--scrim-alpha) * 0.55)) 47.1%,
+    rgb(var(--scrim-rgb) / calc(var(--scrim-alpha) * 0.45)) 52.9%,
+    rgb(var(--scrim-rgb) / calc(var(--scrim-alpha) * 0.352)) 58.8%,
+    rgb(var(--scrim-rgb) / calc(var(--scrim-alpha) * 0.259)) 64.7%,
+    rgb(var(--scrim-rgb) / calc(var(--scrim-alpha) * 0.175)) 71%,
+    rgb(var(--scrim-rgb) / calc(var(--scrim-alpha) * 0.104)) 77.5%,
+    rgb(var(--scrim-rgb) / calc(var(--scrim-alpha) * 0.049)) 84.5%,
+    rgb(var(--scrim-rgb) / calc(var(--scrim-alpha) * 0.013)) 91.9%,
+    rgb(var(--scrim-rgb) / calc(var(--scrim-alpha) * 0)) 100%
+  ); }
+.scrim-left { background: linear-gradient(
+    to right,
+    rgb(var(--scrim-rgb) / calc(var(--scrim-alpha) * 1)) 0%,
+    rgb(var(--scrim-rgb) / calc(var(--scrim-alpha) * 0.987)) 8.1%,
+    rgb(var(--scrim-rgb) / calc(var(--scrim-alpha) * 0.951)) 15.5%,
+    rgb(var(--scrim-rgb) / calc(var(--scrim-alpha) * 0.896)) 22.5%,
+    rgb(var(--scrim-rgb) / calc(var(--scrim-alpha) * 0.825)) 29%,
+    rgb(var(--scrim-rgb) / calc(var(--scrim-alpha) * 0.741)) 35.3%,
+    rgb(var(--scrim-rgb) / calc(var(--scrim-alpha) * 0.648)) 41.2%,
+    rgb(var(--scrim-rgb) / calc(var(--scrim-alpha) * 0.55)) 47.1%,
+    rgb(var(--scrim-rgb) / calc(var(--scrim-alpha) * 0.45)) 52.9%,
+    rgb(var(--scrim-rgb) / calc(var(--scrim-alpha) * 0.352)) 58.8%,
+    rgb(var(--scrim-rgb) / calc(var(--scrim-alpha) * 0.259)) 64.7%,
+    rgb(var(--scrim-rgb) / calc(var(--scrim-alpha) * 0.175)) 71%,
+    rgb(var(--scrim-rgb) / calc(var(--scrim-alpha) * 0.104)) 77.5%,
+    rgb(var(--scrim-rgb) / calc(var(--scrim-alpha) * 0.049)) 84.5%,
+    rgb(var(--scrim-rgb) / calc(var(--scrim-alpha) * 0.013)) 91.9%,
+    rgb(var(--scrim-rgb) / calc(var(--scrim-alpha) * 0)) 100%
+  ); }
+.site-header-scrim { --scrim-alpha: .85; }
 }
 @media (forced-colors: active) {
   .site-header {
@@ -217,8 +278,44 @@ dialog.title-details-dialog:modal {
 }
 
 .billboard-gradient {
-  background: linear-gradient(0deg, #141414 2%, #141414e8 23%, #14141455 77%, transparent),
-    linear-gradient(90deg, #141414dd, #14141433 70%, transparent);
+  background: linear-gradient(
+    to top,
+    rgb(20 20 20 / 1) 0.0%,
+    rgb(20 20 20 / 0.987) 6.9%,
+    rgb(20 20 20 / 0.951) 13.2%,
+    rgb(20 20 20 / 0.896) 19.1%,
+    rgb(20 20 20 / 0.825) 24.6%,
+    rgb(20 20 20 / 0.741) 30.0%,
+    rgb(20 20 20 / 0.648) 35.0%,
+    rgb(20 20 20 / 0.55) 40.0%,
+    rgb(20 20 20 / 0.45) 45.0%,
+    rgb(20 20 20 / 0.352) 50.0%,
+    rgb(20 20 20 / 0.259) 55.0%,
+    rgb(20 20 20 / 0.175) 60.4%,
+    rgb(20 20 20 / 0.104) 65.9%,
+    rgb(20 20 20 / 0.049) 71.8%,
+    rgb(20 20 20 / 0.013) 78.1%,
+    rgb(20 20 20 / 0) 85.0%
+  ),
+  linear-gradient(
+    to right,
+    rgb(20 20 20 / 0.87) 0.0%,
+    rgb(20 20 20 / 0.859) 6.1%,
+    rgb(20 20 20 / 0.827) 11.6%,
+    rgb(20 20 20 / 0.78) 16.9%,
+    rgb(20 20 20 / 0.718) 21.8%,
+    rgb(20 20 20 / 0.645) 26.5%,
+    rgb(20 20 20 / 0.564) 30.9%,
+    rgb(20 20 20 / 0.479) 35.3%,
+    rgb(20 20 20 / 0.392) 39.7%,
+    rgb(20 20 20 / 0.306) 44.1%,
+    rgb(20 20 20 / 0.225) 48.5%,
+    rgb(20 20 20 / 0.152) 53.2%,
+    rgb(20 20 20 / 0.09) 58.1%,
+    rgb(20 20 20 / 0.043) 63.4%,
+    rgb(20 20 20 / 0.011) 68.9%,
+    rgb(20 20 20 / 0.0) 75.0%
+  );
 }
 
 .hero-trailer-controls {
@@ -385,7 +482,8 @@ dialog.title-details-dialog:modal {
 }
 
 .player-top {
-  padding: calc(.75rem + var(--safe-top)) max(var(--page-gutter), var(--safe-right)) 1rem max(var(--page-gutter), var(--safe-left));
+  /* The extra bottom padding is fade distance: a short scrim ends in a visible edge. */
+  padding: calc(.75rem + var(--safe-top)) max(var(--page-gutter), var(--safe-right)) 3.5rem max(var(--page-gutter), var(--safe-left));
 }
 .player-bottom {
   padding-inline: max(var(--page-gutter), var(--safe-left)) max(var(--page-gutter), var(--safe-right));

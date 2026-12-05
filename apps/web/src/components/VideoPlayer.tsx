@@ -4,6 +4,7 @@ import {
   Airplay,
   AlertTriangle,
   ArrowLeft,
+  Info,
   Cast,
   Captions,
   Check,
@@ -49,6 +50,8 @@ interface VideoPlayerProps {
   preferences: PlaybackPreferences;
   onClose: () => void;
   onSwitchTarget: (next: PlayLaunchTarget) => void;
+  /** Leave the player for the title's details page. */
+  onShowDetails?: () => void;
 }
 
 interface HlsTrackItem {
@@ -119,6 +122,7 @@ export function VideoPlayer({
   preferences,
   onClose,
   onSwitchTarget,
+  onShowDetails,
 }: VideoPlayerProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -1389,6 +1393,11 @@ export function VideoPlayer({
     onClose();
   }, [onClose, syncHistory]);
 
+  const handleShowDetails = useCallback(() => {
+    syncHistory(true);
+    onShowDetails?.();
+  }, [onShowDetails, syncHistory]);
+
   const isQualityWarningOpen = phase === 'quality-warning' && Boolean(qualityWarning);
   useModalDialog(warningDialogRef, isQualityWarningOpen, handleClose);
 
@@ -1683,7 +1692,7 @@ export function VideoPlayer({
 
       {/* Top Overlay Bar */}
       <div
-        className={`player-top pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-between gap-2 bg-gradient-to-b from-black/95 via-black/65 to-transparent transition-opacity duration-300 has-[:focus-visible]:opacity-100 ${
+        className={`player-top scrim-top pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-between gap-2 transition-opacity duration-300 has-[:focus-visible]:opacity-100 ${
           showHeader ? 'opacity-100' : 'opacity-0'
         }`}
       >
@@ -1698,7 +1707,20 @@ export function VideoPlayer({
             <ArrowLeft className="h-5 w-5" aria-hidden="true" />
           </button>
           <div className="min-w-0">
-            <h1 className="truncate text-sm font-bold sm:text-lg">{target.item.title}</h1>
+            <div className="flex min-w-0 items-center gap-1.5">
+              <h1 className="truncate text-sm font-bold sm:text-lg">{target.item.title}</h1>
+              {onShowDetails ? (
+                <button
+                  type="button"
+                  onClick={handleShowDetails}
+                  aria-label={`More info about ${target.item.title}`}
+                  title="More info"
+                  className="flex size-8 shrink-0 items-center justify-center rounded-full text-white/80 transition hover:bg-white/15 hover:text-white"
+                >
+                  <Info className="h-4.5 w-4.5" aria-hidden="true" />
+                </button>
+              ) : null}
+            </div>
             {target.season !== undefined && target.episode !== undefined && (
               <p className="truncate text-xs text-[#B3B3B3]">
                 Season {target.season}, Episode {target.episode}
@@ -2011,7 +2033,7 @@ export function VideoPlayer({
       {/* Bottom Netflix-Styled Player Controls */}
       {phase === 'playing' && (
         <div
-          className={`player-bottom absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/95 via-black/75 to-transparent pt-8 transition-opacity duration-300 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100 ${
+          className={`player-bottom scrim-bottom absolute inset-x-0 bottom-0 z-20 pt-20 transition-opacity duration-300 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100 ${
             showChrome ? 'opacity-100' : 'pointer-events-none opacity-0'
           }`}
         >

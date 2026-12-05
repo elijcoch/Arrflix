@@ -681,7 +681,7 @@ function LivePlayer({ profileId, channel, list, onChannel, onClose }: {
       ) : null}
 
       <div className={`pointer-events-none absolute inset-0 flex flex-col justify-between transition-opacity duration-300 ${controlsVisible || paused || panel ? 'opacity-100' : 'opacity-0'}`}>
-        <div className="pointer-events-auto flex items-center gap-3 bg-gradient-to-b from-black/80 to-transparent p-4">
+        <div className="scrim-top pointer-events-auto flex items-center gap-3 p-4 pb-14">
           <button type="button" onClick={onClose} aria-label="Close live TV" className="flex h-11 w-11 items-center justify-center rounded-full hover:bg-white/15">
             <ArrowLeft className="h-6 w-6" aria-hidden="true" />
           </button>
@@ -695,7 +695,7 @@ function LivePlayer({ profileId, channel, list, onChannel, onClose }: {
           </div>
         </div>
 
-        <div className="pointer-events-auto flex flex-wrap items-center gap-2 bg-gradient-to-t from-black/85 to-transparent p-4">
+        <div className="scrim-bottom pointer-events-auto flex flex-wrap items-center gap-2 p-4 pt-14">
           <IconAction label={paused ? 'Play' : 'Pause'} onClick={togglePlay}>
             {paused ? <Play className="h-6 w-6" aria-hidden="true" /> : <Pause className="h-6 w-6" aria-hidden="true" />}
           </IconAction>

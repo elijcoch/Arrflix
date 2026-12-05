@@ -246,7 +246,7 @@ export function MediaCard({
         </button>
 
         <div
-          className={`pointer-events-none absolute inset-x-0 bottom-0 flex justify-center gap-2 rounded-b bg-gradient-to-t from-black to-black/55 p-2 opacity-0 transition-opacity ${
+          className={`pointer-events-none absolute inset-x-0 bottom-0 flex justify-center gap-2 rounded-b scrim-bottom p-2 pt-6 opacity-0 [--scrim-alpha:1] transition-opacity ${
             hovered ? '' : 'has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100'
           }`}
         >
@@ -277,7 +277,7 @@ export function MediaCard({
             {hovered && trailerKey && (
               <TrailerFrame key={trailerKey} videoKey={trailerKey} title={`${item.title} preview`} controlsClassName="top-3 right-3" />
             )}
-            <div className="pointer-events-none absolute -inset-x-0.5 -bottom-0.5 z-10 h-20 bg-gradient-to-t from-[#181818] from-12% via-[#181818]/55 to-transparent" />
+            <div className="scrim-bottom pointer-events-none absolute -inset-x-0.5 -bottom-0.5 z-10 h-24 [--scrim-alpha:1] [--scrim-rgb:24_24_24]" />
           </div>
 
           <div className="relative z-10 -mt-1.5 bg-[#181818] px-4 pt-3 pb-4">

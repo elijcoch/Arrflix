@@ -250,7 +250,8 @@ function TitleDetailsContent({
             />
           )}
 
-          <div className="pointer-events-none absolute -inset-x-px -bottom-px top-0 z-10 bg-gradient-to-t from-[#181818] via-[#181818]/30 to-black/35" />
+          <div className="pointer-events-none absolute -inset-x-px -bottom-px top-0 z-10 bg-black/20" />
+          <div className="scrim-bottom pointer-events-none absolute -inset-x-px -bottom-px z-10 h-3/4 [--scrim-alpha:1] [--scrim-rgb:24_24_24]" />
         </div>
 
         <div className={`details-heading relative z-10 sm:absolute sm:right-10 sm:bottom-8 sm:left-10 ${trailerKey ? 'sm:pr-14' : ''}`}>

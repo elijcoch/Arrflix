@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ChevronLeft, ChevronRight, Play, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Info, Play, X } from 'lucide-react';
 import type { MediaItem, WatchHistoryItem } from '@arrflix/shared';
 import { tmdbBackdropUrl, tmdbPosterUrl } from '../lib/tmdbImages';
 import { carouselCardWidth, MediaCard } from './MediaCard';
@@ -134,9 +134,11 @@ interface ContinueWatchingRowProps {
   pendingItems: ReadonlySet<string>;
   onResume: (item: WatchHistoryItem) => void;
   onRemove: (item: WatchHistoryItem) => void;
+  /** Open the movie's or series' details page. */
+  onDetails: (item: WatchHistoryItem) => void;
 }
 
-export function ContinueWatchingRow({ items, pendingItems, onResume, onRemove }: ContinueWatchingRowProps) {
+export function ContinueWatchingRow({ items, pendingItems, onResume, onRemove, onDetails }: ContinueWatchingRowProps) {
   if (items.length === 0) return null;
 
   return (
@@ -193,13 +195,24 @@ export function ContinueWatchingRow({ items, pendingItems, onResume, onRemove }:
               <X className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
 
-            <div className="px-3 py-2">
-              <p className="truncate text-sm font-semibold text-white">{title}</p>
-              <p className="truncate text-xs text-[#B3B3B3]">
-                {item.mediaType === 'tv' && item.season !== null && item.episode !== null
-                  ? `S${item.season} · E${item.episode}${item.episodeName ? ` — ${item.episodeName}` : ''}`
-                  : `${pct}% watched`}
-              </p>
+            <div className="flex items-center gap-1 py-2 pl-3 pr-1.5">
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-semibold text-white">{title}</p>
+                <p className="truncate text-xs text-[#B3B3B3]">
+                  {item.mediaType === 'tv' && item.season !== null && item.episode !== null
+                    ? `S${item.season} · E${item.episode}${item.episodeName ? ` — ${item.episodeName}` : ''}`
+                    : `${pct}% watched`}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onDetails(item)}
+                aria-label={`More info about ${title}`}
+                title="More info"
+                className="flex size-10 shrink-0 items-center justify-center rounded-full text-[#B3B3B3] transition hover:bg-white/10 hover:text-white"
+              >
+                <Info className="h-5 w-5" aria-hidden="true" />
+              </button>
             </div>
           </div>
         );
