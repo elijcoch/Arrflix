@@ -1,3 +1,4 @@
+import { upcomingReleaseLabel } from '@arrflix/shared';
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import type { ReactElement } from 'react';
@@ -20,7 +21,7 @@ function Poster({ item, style }: { item: Cover; style: StyleProp<ViewStyle> }) {
   const router = useRouter();
   const uri = tmdbImage(item.posterPath, 'w342');
   const year = item.releaseDate?.slice(0, 4);
-  const metadata = [year, item.episodeLabel].filter(Boolean);
+  const metadata = [upcomingReleaseLabel(item.releaseDate) ?? year, item.episodeLabel].filter(Boolean);
   return (
     <Pressable
       accessibilityRole="button"

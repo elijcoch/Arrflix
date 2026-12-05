@@ -1,8 +1,53 @@
-# Arrflix for iPhone
+# Arrflix for iPhone and Android
 
-Arrflix for iPhone uses Expo SDK 58 and connects to your own Arrflix server. On first launch, enter your server's address (the one you use in a browser), then sign in with an email code, a device code (from **Link a device** on a signed-in device), or the owner code. Servers protected by Cloudflare Access open their Access sign-in page instead.
+The Arrflix app uses Expo SDK 58 and connects to your own Arrflix server. On first launch, enter your server's address (the one you use in a browser), then sign in with an email code, a device code (from **Link a device** on a signed-in device), or the owner code. Servers protected by Cloudflare Access open their Access sign-in page instead.
 
 To prefill the address, build with `EXPO_PUBLIC_ARRFLIX_URL=https://stream.example.com` (the GitHub workflow has a `server_url` input for this).
+
+## Android (Samsung and other phones)
+
+### Install the APK
+
+Download `Arrflix.apk` on your phone (from a release, the **Build Arrflix Android APK** workflow, or your own build below) and open it. Android asks once to allow installs from that app (your browser or Files); allow it, then tap **Install**. Updates install over the old version as long as they're signed with the same key.
+
+The app needs Android 7.0 or newer. Builds target 64-bit ARM (`arm64-v8a`), which every current Samsung Galaxy phone uses; set `ARRFLIX_ANDROID_ABIS=arm64-v8a,armeabi-v7a` to also include older 32-bit phones.
+
+### Build it yourself
+
+You need Node.js 24, JDK 17 and the Android SDK (Android Studio installs it; set `ANDROID_HOME`). From the repository root:
+
+```sh
+npm ci
+cd apps/mobile
+npx expo prebuild --platform android --no-install
+cd android && ./gradlew assembleRelease
+```
+
+The APK is at `apps/mobile/android/app/build/outputs/apk/release/app-release.apk`. To install straight to a phone with USB debugging on, run `npx expo run:android --variant release` instead.
+
+### Signing
+
+Android only installs an update if it's signed with the same key as the installed app. Create a key once and keep it (and a backup) safe:
+
+```sh
+mkdir -p apps/mobile/android-signing && cd apps/mobile/android-signing
+keytool -genkeypair -storetype PKCS12 -keystore arrflix-release.keystore -alias arrflix -keyalg RSA -keysize 2048 -validity 10000
+```
+
+Then create `apps/mobile/android-signing/signing.properties` (the folder is gitignored):
+
+```properties
+ARRFLIX_UPLOAD_STORE_FILE=arrflix-release.keystore
+ARRFLIX_UPLOAD_KEY_ALIAS=arrflix
+ARRFLIX_UPLOAD_STORE_PASSWORD=your-password
+ARRFLIX_UPLOAD_KEY_PASSWORD=your-password
+```
+
+For the GitHub workflow, add repository secrets `ARRFLIX_UPLOAD_KEYSTORE_BASE64` (the keystore, `base64 -w0 arrflix-release.keystore`), `ARRFLIX_UPLOAD_STORE_PASSWORD`, `ARRFLIX_UPLOAD_KEY_ALIAS` and `ARRFLIX_UPLOAD_KEY_PASSWORD`. Without a key, release builds use the debug key.
+
+### Playback on Android
+
+ExoPlayer plays the server's signed, time-limited stream links, so your session is never sent to the debrid CDN. If a converted (HLS) stream fails, the app retries the same release as its original file, which Android plays directly (MKV/MP4, H.264/HEVC, AAC/Dolby Digital) with all of its audio and subtitle tracks. Behind Cloudflare Access, add the `/api/cast/media/*` bypass described in the main README for the fastest start; without it, playback falls back to the direct file through your server.
 
 ## Run on the iOS Simulator
 

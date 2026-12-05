@@ -40,7 +40,7 @@ export function canResume(item?: WatchHistoryItem): item is WatchHistoryItem {
   return Boolean(item && item.progressSeconds > 0 && watchedFraction(item) < 0.95);
 }
 
-export function tmdbImage(path: string | null | undefined, size: 'w342' | 'w780' | 'w1280') {
+export function tmdbImage(path: string | null | undefined, size: 'w185' | 'w342' | 'w780' | 'w1280') {
   return path?.startsWith('/') && !path.startsWith('//') ? `https://image.tmdb.org/t/p/${size}${path}` : undefined;
 }
 

@@ -15,8 +15,11 @@ export default function TabsLayout() {
       tabBarInactiveTintColor: colors.muted,
       tabBarStyle: { backgroundColor: colors.panel, borderTopColor: colors.border },
       sceneStyle: { backgroundColor: colors.background },
+      // Keep scrolled rows where they were when switching tabs.
+      freezeOnBlur: true,
     }}>
       <Tabs.Screen name="home" options={{ title: 'Home', tabBarIcon: tabIcon('home-outline') }} />
+      <Tabs.Screen name="browse" options={{ title: 'Browse', tabBarIcon: tabIcon('film-outline') }} />
       <Tabs.Screen name="search" options={{ title: 'Search', tabBarIcon: tabIcon('search-outline') }} />
       <Tabs.Screen name="my-list" options={{ title: 'My List', tabBarIcon: tabIcon('bookmark-outline') }} />
       <Tabs.Screen name="settings" options={{ title: 'Profile', tabBarIcon: tabIcon('person-circle-outline') }} />

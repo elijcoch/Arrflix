@@ -3,7 +3,8 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Artwork } from '../../../components/Catalog';
+import { Artwork, Shelf } from '../../../components/Catalog';
+import { Image } from 'expo-image';
 import { Button, Empty, IconButton, Loading, Progress, colors, tap, text } from '../../../components/ui';
 import { errorMessage } from '../../../lib/api';
 import { canResume, playerHref, readEpisodeParams, readTitleParams, tmdbImage, watchedFraction } from '../../../lib/media';
@@ -94,8 +95,25 @@ function TitleDetails({ id, type, target }: { id: number; type: MediaType; targe
         <Button label={saved ? 'Remove from My List' : 'Add to My List'} icon={saved ? 'checkmark' : 'add'} disabled={saving} onPress={() => void toggleList()} />
         {saveError || error ? <Text style={text.error} accessibilityRole="alert">{saveError || error}</Text> : null}
         {title.overview ? <Text style={styles.overview}>{title.overview}</Text> : null}
+        {title.genres?.length ? <Text style={text.body}>{title.genres.map((genre) => genre.name).join(' · ')}</Text> : null}
+        {title.cast?.length ? (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.cast}>
+            {title.cast.slice(0, 15).map((person) => (
+              <View key={person.id} style={styles.person} accessible accessibilityLabel={`${person.name}${person.character ? ` as ${person.character}` : ''}`}>
+                <View style={styles.headshot}>
+                  {person.profilePath ? <Image source={{ uri: tmdbImage(person.profilePath, 'w185') }} contentFit="cover" style={StyleSheet.absoluteFill} /> : null}
+                </View>
+                <Text style={styles.personName} numberOfLines={2}>{person.name}</Text>
+                {person.character ? <Text style={styles.personRole} numberOfLines={1}>{person.character}</Text> : null}
+              </View>
+            ))}
+          </ScrollView>
+        ) : null}
         {type === 'tv' ? <Episodes title={title} history={history} target={target} /> : null}
       </View>
+      {title.recommendations?.length ? (
+        <View style={styles.more}><Shelf title="More Like This" items={title.recommendations} /></View>
+      ) : null}
     </TitleFrame>
   );
 }
@@ -175,4 +193,10 @@ const styles = StyleSheet.create({
   still: { width: 112, aspectRatio: 16 / 9, overflow: 'hidden' },
   episodeBody: { flex: 1, paddingVertical: 5, paddingRight: 8 },
   episodeProgress: { position: 'absolute', left: 5, right: 5, bottom: 5 },
+  cast: { gap: 12, paddingVertical: 4 },
+  person: { width: 76, gap: 4 },
+  headshot: { width: 76, height: 76, borderRadius: 38, overflow: 'hidden', backgroundColor: colors.raised },
+  personName: { color: colors.white, fontSize: 12, fontWeight: '600', textAlign: 'center' },
+  personRole: { color: colors.muted, fontSize: 11, textAlign: 'center' },
+  more: { paddingBottom: 30 },
 });

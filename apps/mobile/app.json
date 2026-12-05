@@ -4,7 +4,10 @@
     "slug": "arrflix",
     "version": "0.1.0",
     "scheme": "arrflix",
-    "platforms": ["ios"],
+    "platforms": [
+      "ios",
+      "android"
+    ],
     "orientation": "default",
     "userInterfaceStyle": "dark",
     "backgroundColor": "#141414",
@@ -19,15 +22,53 @@
     "plugins": [
       "expo-router",
       "expo-image",
-      ["expo-secure-store", { "configureAndroidBackup": false, "faceIDPermission": false }],
-      ["expo-splash-screen", {
-        "image": "../web/public/assets/splashscreen.png",
-        "imageWidth": 240,
-        "resizeMode": "contain",
+      [
+        "expo-secure-store",
+        {
+          "configureAndroidBackup": false,
+          "faceIDPermission": false
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "image": "../web/public/assets/splashscreen.png",
+          "imageWidth": 240,
+          "resizeMode": "contain",
+          "backgroundColor": "#141414"
+        }
+      ],
+      [
+        "expo-screen-orientation",
+        {
+          "initialOrientation": "PORTRAIT_UP"
+        }
+      ],
+      [
+        "expo-video",
+        {
+          "supportsBackgroundPlayback": true,
+          "supportsPictureInPicture": true
+        }
+      ],
+      "./plugins/withAndroidRelease"
+    ],
+    "android": {
+      "package": "app.arrflix",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png",
         "backgroundColor": "#141414"
-      }],
-      ["expo-screen-orientation", { "initialOrientation": "PORTRAIT_UP" }],
-      ["expo-video", { "supportsBackgroundPlayback": true, "supportsPictureInPicture": true }]
-    ]
+      },
+      "predictiveBackGestureEnabled": false,
+      "allowBackup": false,
+      "blockedPermissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.SYSTEM_ALERT_WINDOW"
+      ]
+    }
   }
 }

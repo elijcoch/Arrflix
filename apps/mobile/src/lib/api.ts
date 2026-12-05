@@ -5,6 +5,8 @@ import type {
   MediaDetails,
   MediaType,
   MyListItem,
+  PairingCodeResponse,
+  PlaybackPreferences,
   Profile,
   ProfilePinUpdate,
   ProfilePinVerification,
@@ -15,9 +17,18 @@ import type {
   DownloadStatus,
   SignInRequest,
   SignInResponse,
+  SubtitleTrack,
   WatchHistoryItem,
 } from '@arrflix/shared';
 import { fetch } from 'expo/fetch';
+import { Platform } from 'react-native';
+
+/** How this device appears in the server's list of signed-in devices. */
+export const DEVICE_NAME = Platform.OS === 'android'
+  ? `Arrflix for Android${typeof Platform.constants === 'object' && 'Model' in Platform.constants ? ` (${String(Platform.constants.Model)})` : ''}`
+  : 'Arrflix for iPhone';
+
+export type BrowseCatalog = 'movies' | 'tv' | 'anime';
 
 /** A signed-in server: either a Cloudflare Access cookie or an Arrflix session token. */
 export type Login = { server: string; kind: 'access' | 'session'; token: string };
@@ -69,7 +80,7 @@ export async function signInRequest(
   const response = await fetch(`${server}/api/${path}`, {
     method: 'POST',
     headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...body, client: 'app', deviceName: 'Arrflix for iPhone' }),
+    body: JSON.stringify({ ...body, client: 'app', deviceName: DEVICE_NAME }),
     credentials: 'omit',
   });
   const data = await response.json().catch(() => null) as (SignInResponse & { error?: string; code?: string }) | null;
@@ -98,15 +109,19 @@ export function errorMessage(error: unknown) {
 
 export function makeApi(login: Login, access: ProfileAccess | null, onExpired?: () => void) {
   const profileId = access?.profile.id;
+  /** The sign-in credential, for requests made outside `request` (e.g. by the video player). */
+  function authHeaders(): Record<string, string> {
+    return login.kind === 'access' ? { Cookie: `CF_Authorization=${login.token}` } : { Authorization: `Bearer ${login.token}` };
+  }
+
   async function request<T>(path: string, options?: {
-    method?: 'GET' | 'POST' | 'DELETE' | 'PUT';
+    method?: 'GET' | 'POST' | 'DELETE' | 'PUT' | 'PATCH';
     body?: object;
     signal?: AbortSignal;
   }): Promise<T> {
     const url = new URL(`${login.server}/api/${path}`);
     const headers = new Headers({ Accept: 'application/json' });
-    if (login.kind === 'access') headers.set('Cookie', `CF_Authorization=${login.token}`);
-    else headers.set('Authorization', `Bearer ${login.token}`);
+    for (const [name, value] of Object.entries(authHeaders())) headers.set(name, value);
     if (profileId) headers.set('X-Profile-Id', profileId);
     if (access?.unlockToken) headers.set('X-Profile-Unlock', access.unlockToken);
     if (options?.body) headers.set('Content-Type', 'application/json');
@@ -141,7 +156,36 @@ export function makeApi(login: Login, access: ProfileAccess | null, onExpired?: 
 
   return {
     server: login.server,
+    loginKind: login.kind,
+    authHeaders,
     session: () => request<AuthSession>('auth/me'),
+    browse: (catalog: BrowseCatalog, signal?: AbortSignal) => request<CatalogResponse>(`tmdb/${catalog}`, { signal }),
+    updatePreferences: (id: string, preferences: Partial<PlaybackPreferences>) => request<{ profile: Profile }>(
+      `profiles/${encodeURIComponent(id)}`, { method: 'PATCH', body: { preferences } },
+    ),
+    linkDevice: () => request<PairingCodeResponse>('auth/pair/start', { method: 'POST' }),
+    subtitles: (params: {
+      tmdbId: number; mediaType: MediaType; imdbId?: string | null; season?: number; episode?: number;
+      languages: string[]; release?: string | null; hash?: string | null;
+    }, signal?: AbortSignal) => {
+      const query = new URLSearchParams({
+        tmdbId: String(params.tmdbId), mediaType: params.mediaType, lang: params.languages.slice(0, 5).join(',') || 'en',
+      });
+      if (params.imdbId) query.set('imdbId', params.imdbId);
+      if (params.season !== undefined) query.set('season', String(params.season));
+      if (params.episode !== undefined) query.set('episode', String(params.episode));
+      if (params.release) query.set('release', params.release.slice(0, 300));
+      if (params.hash) query.set('hash', params.hash);
+      return request<{ tracks: SubtitleTrack[] }>(`subtitles?${query}`, { signal });
+    },
+    /** Download a subtitle track as WebVTT text (track URLs point at this server). */
+    subtitleText: async (track: SubtitleTrack, signal?: AbortSignal) => {
+      const url = new URL(track.url, login.server);
+      if (url.origin !== login.server) throw new Error('Unexpected subtitle address.');
+      const response = await fetch(url.toString(), { headers: authHeaders(), signal, credentials: 'omit' });
+      if (!response.ok) throw new ApiError(response.status, 'Couldn’t load these subtitles.');
+      return response.text();
+    },
     signOut: () => request<{ ok: true }>('auth/logout', { method: 'POST' }),
     profiles: (signal?: AbortSignal) => request<{ profiles: Profile[] }>('profiles', { signal }),
     verifyPin: (id: string, pin: string) => request<ProfilePinVerification>(

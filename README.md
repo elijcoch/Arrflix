@@ -122,9 +122,9 @@ Arrflix searches Torrentio, StremThru, TorrentsDB, Knaben, Torrents-CSV, Zilean 
 
 The Cloudflare Worker has to reach Jellyfin over the internet. The simplest safe way is a [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/get-started/create-remote-tunnel/): install `cloudflared` next to Jellyfin, publish it on a hostname such as `jellyfin.example.com`, and set `JELLYFIN_URL` to that address. Requests and Radarr/Sonarr work the same way. Library playback is proxied through the Worker, so it uses Cloudflare bandwidth. If your library is large or your upload is slow, the Docker self-host keeps everything on your network.
 
-## iPhone app
+## iPhone and Android apps
 
-See [`apps/mobile/README.md`](apps/mobile/README.md). Run the **Build unsigned Arrflix iOS IPA** workflow (optionally with your server address) and sideload the result, or build with Xcode/EAS. Sign in with an email code, a device code from **Link a device**, or the owner code.
+See [`apps/mobile/README.md`](apps/mobile/README.md). **Android:** run the **Build Arrflix Android APK** workflow (optionally with your server address) and open the APK on your phone, or build it yourself. **iPhone:** run the **Build unsigned Arrflix iOS IPA** workflow (optionally with your server address) and sideload the result, or build with Xcode/EAS. Sign in with an email code, a device code from **Link a device**, or the owner code.
 
 ## Development
 

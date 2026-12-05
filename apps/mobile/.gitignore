@@ -3,3 +3,6 @@
 /android/
 /expo-env.d.ts
 *.ipa
+# Android release signing key: keep it (and back it up) so app updates install over the old version.
+/android-signing/
+*.apk

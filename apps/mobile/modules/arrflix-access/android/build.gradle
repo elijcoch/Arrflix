@@ -1,0 +1,19 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'app.arrflix'
+version = '0.1.0'
+
+expoModule {
+  canBePublished false
+}
+
+android {
+  namespace "expo.modules.arrflixaccess"
+  defaultConfig {
+    versionCode 1
+    versionName "0.1.0"
+  }
+}

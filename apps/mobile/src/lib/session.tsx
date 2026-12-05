@@ -1,16 +1,22 @@
 import type { Profile } from '@arrflix/shared';
-import { requireNativeModule } from 'expo';
+import { requireOptionalNativeModule } from 'expo';
 import * as SecureStore from 'expo-secure-store';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ApiError, makeApi, type ArrflixApi, type Login } from './api';
 
 const LOGIN_KEY = 'arrflix.login.v2';
 const keychainOptions = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
-export const accessCookies = requireNativeModule<{
+type AccessCookies = {
   readAuthorizationCookie(host: string): Promise<string | null>;
   installManifestCookie(host: string, name: string, token: string): Promise<boolean>;
   clearCookies(host: string): Promise<void>;
-}>('ArrflixAccess');
+};
+/** Native cookie helpers (iOS and Android); a no-op stand-in where the module isn't built in. */
+export const accessCookies: AccessCookies = requireOptionalNativeModule<AccessCookies>('ArrflixAccess') ?? {
+  readAuthorizationCookie: async () => null,
+  installManifestCookie: async () => true,
+  clearCookies: async () => {},
+};
 
 type ActiveProfile = { profile: Profile; unlockToken: string | null };
 
@@ -35,6 +41,8 @@ const Session = createContext<{
   signIn(login: Login): Promise<void>;
   signOut(): Promise<void>;
   setProfile(profile: Profile | null, unlockToken?: string | null): void;
+  /** Refresh the active profile's details (e.g. after saving preferences), keeping it unlocked. */
+  updateProfile(profile: Profile): void;
   prepareManifest(): Promise<boolean>;
 } | null>(null);
 
@@ -104,6 +112,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setActive(profile ? { profile, unlockToken } : null);
   }, []);
 
+  const updateProfile = useCallback((profile: Profile) => {
+    setActive((current) => (current && current.profile.id === profile.id ? { profile, unlockToken: current.unlockToken } : current));
+  }, []);
+
   const prepareManifest = useCallback(() => {
     if (!login || currentLogin.current !== login) return Promise.resolve(false);
     const cookieName = login.kind === 'access' ? 'CF_Authorization' : 'arrflix_session';
@@ -113,7 +125,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   return (
     <Session.Provider value={{
       ready, signedIn: login !== null, server: login?.server ?? null, profile: active?.profile ?? null,
-      api, signIn, signOut, setProfile, prepareManifest,
+      api, signIn, signOut, setProfile, updateProfile, prepareManifest,
     }}>
       {children}
     </Session.Provider>

@@ -1,6 +1,9 @@
 {
-  "platforms": ["apple"],
+  "platforms": ["apple", "android"],
   "apple": {
     "modules": ["ArrflixAccessModule"]
+  },
+  "android": {
+    "modules": ["expo.modules.arrflixaccess.ArrflixAccessModule"]
   }
 }
