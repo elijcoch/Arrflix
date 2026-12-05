@@ -8,6 +8,7 @@ import { authRoutes } from './routes/auth';
 import { historyRoutes } from './routes/history';
 import { inviteClaimRoutes } from './routes/inviteClaim';
 import { libraryRoutes } from './routes/library';
+import { liveRoutes } from './routes/live';
 import { myListRoutes } from './routes/myList';
 import { profileRoutes } from './routes/profiles';
 import { sessionRoutes } from './routes/session';
@@ -74,6 +75,7 @@ app.route('/api', tmdbRoutes);
 app.route('/api', streamRoutes);
 app.route('/api', subtitleRoutes);
 app.route('/api', libraryRoutes);
+app.route('/api', liveRoutes);
 app.route('/api', adminRoutes);
 
 app.notFound((c) => {

@@ -45,6 +45,8 @@ export interface OptionalRuntimeSecrets {
   ZILEAN_URL?: string;
   /** TorrentsDB Stremio addon base URL; defaults to https://torrentsdb.com. Set to "off" to disable. */
   TORRENTSDB_URL?: string;
+  /** Live TV addon manifest URLs available to everyone, comma or newline separated (more can be added in Admin). */
+  LIVE_TV_ADDONS?: string;
   SUBDL_API_KEY?: string;
   CF_API_TOKEN?: string;
   CF_ACCOUNT_ID?: string;
