@@ -11,6 +11,7 @@ import {
   Search,
   ShieldCheck,
   SlidersHorizontal,
+  Radio,
   Sparkles,
   Tv,
   Users,
@@ -19,7 +20,7 @@ import {
 import type { Profile, User } from '@arrflix/shared';
 import { NavWordmark } from './BrandMark';
 
-export type NavTab = 'home' | 'movies' | 'tv' | 'anime' | 'my-list' | 'admin';
+export type NavTab = 'home' | 'movies' | 'tv' | 'anime' | 'live' | 'my-list' | 'admin';
 
 interface NavbarProps {
   activeTab: NavTab;
@@ -28,6 +29,8 @@ interface NavbarProps {
   onSearchChange: (q: string) => void;
   user: User;
   canManage: boolean;
+  /** Show the Live TV tab (the server has live TV addons). */
+  liveAvailable?: boolean;
   profiles: Profile[];
   activeProfile: Profile;
   onSwitchProfile: (profile: Profile) => void;
@@ -42,6 +45,7 @@ const PRIMARY_TABS: Array<{ id: Exclude<NavTab, 'admin'>; label: string; icon: t
   { id: 'movies', label: 'Movies', icon: Film },
   { id: 'tv', label: 'TV Shows', icon: Tv },
   { id: 'anime', label: 'Anime', icon: Sparkles },
+  { id: 'live', label: 'Live TV', icon: Radio },
   { id: 'my-list', label: 'My List', icon: Bookmark },
 ];
 const ADMIN_TAB = { id: 'admin', label: 'Admin', icon: ShieldCheck } as const;
@@ -53,6 +57,7 @@ export function Navbar({
   onSearchChange,
   user,
   canManage,
+  liveAvailable = false,
   profiles,
   activeProfile,
   onSwitchProfile,
@@ -67,7 +72,8 @@ export function Navbar({
   const searchButtonRef = useRef<HTMLButtonElement | null>(null);
   const profileButtonRef = useRef<HTMLButtonElement | null>(null);
   const dropdownRef = useRef<HTMLDivElement | null>(null);
-  const mobileTabs = canManage ? [...PRIMARY_TABS, ADMIN_TAB] : PRIMARY_TABS;
+  const primaryTabs = PRIMARY_TABS.filter((tab) => tab.id !== 'live' || liveAvailable);
+  const mobileTabs = canManage ? [...primaryTabs, ADMIN_TAB] : primaryTabs;
 
   const closeSearch = (restoreFocus = false) => {
     setSearchOpen(false);
@@ -194,7 +200,7 @@ export function Navbar({
 
             <nav aria-label="Primary" className="hidden md:block">
               <ul className="flex items-center gap-4 whitespace-nowrap lg:gap-6">
-                {PRIMARY_TABS.map((tab) => {
+                {primaryTabs.map((tab) => {
                   const isActive = activeTab === tab.id && !searchQuery;
                   return (
                     <li key={tab.id}>
@@ -358,7 +364,7 @@ export function Navbar({
         aria-label="Mobile Navigation"
         className="mobile-tabs fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-[#141414]/95 backdrop-blur-md md:hidden"
       >
-        <ul className={`grid ${canManage ? 'grid-cols-6' : 'grid-cols-5'}`}>
+        <ul className="grid" style={{ gridTemplateColumns: `repeat(${mobileTabs.length}, minmax(0, 1fr))` }}>
           {mobileTabs.map((tab) => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id && !searchQuery;

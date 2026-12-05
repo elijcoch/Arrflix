@@ -3,6 +3,19 @@ export type QualityTier = '2160p' | '1080p' | '720p' | '480p';
 
 export type SubtitleMode = 'off' | 'foreign' | 'always';
 
+/** Which live TV channels to list by language: English, Spanish, or every channel. */
+export type LiveLanguage = 'en' | 'es' | 'all';
+
+/** Lowest picture quality a live channel must offer to be listed and played. */
+export type LiveMinQuality = '1080p' | '720p' | 'any';
+
+export const LIVE_MIN_QUALITIES: LiveMinQuality[] = ['1080p', '720p', 'any'];
+
+/** Minimum picture height for a live quality setting (0 = anything that plays). */
+export function liveMinHeight(quality: LiveMinQuality): number {
+  return quality === '1080p' ? 1080 : quality === '720p' ? 720 : 0;
+}
+
 /**
  * Per-profile playback preferences. They steer which release is picked, which audio track
  * plays, and which subtitles load by default.
@@ -24,6 +37,12 @@ export interface PlaybackPreferences {
   allowDolbyVision: boolean;
   /** Average bitrate cap for streaming (Mbps); 0 means no cap. */
   maxBitrateMbps: number;
+  /** Live TV: channel language to list. */
+  liveLanguage: LiveLanguage;
+  /** Live TV: hide channels (and stream variants) below this quality. */
+  liveMinQuality: LiveMinQuality;
+  /** Live TV: addon categories (genres) this profile has hidden. */
+  liveHiddenGenres: string[];
 }
 
 export const QUALITY_TIERS: QualityTier[] = ['2160p', '1080p', '720p', '480p'];
@@ -38,6 +57,9 @@ export const DEFAULT_PLAYBACK_PREFERENCES: PlaybackPreferences = {
   allowHdr: true,
   allowDolbyVision: false,
   maxBitrateMbps: 40,
+  liveLanguage: 'en',
+  liveMinQuality: '1080p',
+  liveHiddenGenres: [],
 };
 
 /** Languages offered in preference pickers (ISO 639-1 → English name). */
@@ -80,6 +102,16 @@ export function normalizePlaybackPreferences(raw: unknown): PlaybackPreferences 
     allowHdr: typeof input.allowHdr === 'boolean' ? input.allowHdr : d.allowHdr,
     allowDolbyVision: typeof input.allowDolbyVision === 'boolean' ? input.allowDolbyVision : d.allowDolbyVision,
     maxBitrateMbps: Number.isFinite(bitrate) && bitrate >= 0 ? Math.min(Math.round(bitrate), 200) : d.maxBitrateMbps,
+    // Unset: follow the first audio language (Spanish speakers get Spanish channels).
+    liveLanguage: input.liveLanguage === 'en' || input.liveLanguage === 'es' || input.liveLanguage === 'all'
+      ? input.liveLanguage
+      : languageList(input.audioLanguages, d.audioLanguages)[0] === 'es' ? 'es' : d.liveLanguage,
+    liveMinQuality: LIVE_MIN_QUALITIES.includes(input.liveMinQuality as LiveMinQuality)
+      ? input.liveMinQuality as LiveMinQuality : d.liveMinQuality,
+    liveHiddenGenres: Array.isArray(input.liveHiddenGenres)
+      ? [...new Set(input.liveHiddenGenres.filter((genre): genre is string => typeof genre === 'string' && genre.trim().length > 0 && genre.length <= 40)
+        .map((genre) => genre.trim()))].slice(0, 40)
+      : [],
   };
 }
 

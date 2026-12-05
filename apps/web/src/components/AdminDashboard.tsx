@@ -16,6 +16,7 @@ import { DEBRID_PROVIDER_LABELS, type AdminDebridItem, type AdminOverviewRespons
 import { useModalDialog } from '../hooks/useModalDialog';
 import { api, ApiError } from '../lib/api';
 import { formatBytes } from '../lib/tmdbImages';
+import { LiveAddonsAdmin } from './LiveAddonsAdmin';
 
 interface AdminDashboardProps {
   currentUser: User;
@@ -716,6 +717,8 @@ export function AdminDashboard({ currentUser, profileId }: AdminDashboardProps) 
         </div>
       </section>
       <span role="status" className="sr-only">{copiedLink ? 'Invite link copied.' : ''}</span>
+
+      <LiveAddonsAdmin profileId={profileId} />
 
       {/* Debrid downloads & cleanup */}
       <section className="rounded-lg border border-white/10 bg-[#181818] p-6">

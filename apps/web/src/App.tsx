@@ -27,6 +27,9 @@ import { resumePointFor } from './lib/resume';
 const AdminDashboard = lazy(() =>
   import('./components/AdminDashboard').then((m) => ({ default: m.AdminDashboard })),
 );
+const LiveTvPage = lazy(() =>
+  import('./components/LiveTv').then((m) => ({ default: m.LiveTvPage })),
+);
 const loadVideoPlayer = () => import('./components/VideoPlayer');
 const VideoPlayer = lazy(() => loadVideoPlayer().then((m) => ({ default: m.VideoPlayer })));
 
@@ -115,7 +118,9 @@ export function App() {
 
   const [requestedTab, setRequestedTab] = useState<NavTab>(() => isAdminPath() ? 'admin' : 'home');
   const canManage = session?.user.role === 'admin' && activeProfile?.is_admin_profile === true;
-  const activeTab = requestedTab === 'admin' && !canManage ? 'home' : requestedTab;
+  // Live TV shows once the server has a live TV addon (and never on Kids profiles).
+  const [liveAvailable, setLiveAvailable] = useState(false);
+  const activeTab = (requestedTab === 'admin' && !canManage) || (requestedTab === 'live' && !liveAvailable) ? 'home' : requestedTab;
 
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResult, setSearchResult] = useState<RequestResult<MediaItem[]> | null>(null);
@@ -143,6 +148,14 @@ export function App() {
   const profileId = activeProfile?.id;
   // Once someone is browsing, warm up the player in the background.
   useEffect(() => { if (profileId) prefetchVideoPlayer(); }, [profileId]);
+  useEffect(() => {
+    if (!profileId) return;
+    let active = true;
+    api.liveStatus(profileId)
+      .then(({ available }) => { if (active) setLiveAvailable(available); })
+      .catch(() => { if (active) setLiveAvailable(false); });
+    return () => { active = false; };
+  }, [profileId, activeTab === 'admin']);
   const searchTerm = searchQuery.trim();
   const searchKey = JSON.stringify([profileId, searchTerm, searchAttempt]);
   const catalogKey = JSON.stringify([profileId, activeTab, catalogAttempt]);
@@ -272,6 +285,7 @@ export function App() {
       movies: 'Movies',
       tv: 'TV Shows',
       'my-list': 'My List',
+      live: 'Live TV',
       admin: 'Admin',
     };
     document.title = activeProfile ? `${labels[activeTab]} — Arrflix` : 'Arrflix';
@@ -315,7 +329,7 @@ export function App() {
 
   // Load catalog when tab or profile changes
   useEffect(() => {
-    if (!profileId || activeTab === 'my-list' || activeTab === 'admin') return;
+    if (!profileId || activeTab === 'my-list' || activeTab === 'admin' || activeTab === 'live') return;
     let active = true;
     api
       .getCatalog(activeTab, profileId)
@@ -641,6 +655,7 @@ export function App() {
       <div className="catalog-shell" ref={catalogShellRef}>
         <Navbar
           activeTab={activeTab}
+          liveAvailable={liveAvailable}
           onSelectTab={selectTab}
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
@@ -729,6 +744,18 @@ export function App() {
               </div>
             )}
           </main>
+        ) : activeTab === 'live' ? (
+          <div className="fixed-header-inset">
+            <Suspense fallback={<p role="status" className="catalog-container page-top text-sm text-[#B3B3B3]">Loading Live TV…</p>}>
+              <LiveTvPage
+                profile={activeProfile}
+                onProfileSaved={(saved) => {
+                  setActiveProfile(saved);
+                  setSession((current) => (current ? { ...current, profiles: current.profiles.map((entry) => (entry.id === saved.id ? saved : entry)) } : current));
+                }}
+              />
+            </Suspense>
+          </div>
         ) : activeTab === 'admin' && canManage ? (
           <div id="main-content" tabIndex={-1} className="fixed-header-inset">
             <Suspense fallback={<p role="status" className="catalog-container page-top text-sm text-[#B3B3B3]">Loading Admin Console…</p>}>

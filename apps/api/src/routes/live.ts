@@ -1,11 +1,11 @@
 import { Hono, type Context } from 'hono';
 import type {
-  AddLiveAddonRequest, LiveAddon, LiveCatalogResponse, LiveHomeResponse, LiveResolveResponse, LiveSearchResponse,
-  LiveStatusResponse,
+  AddLiveAddonRequest, LiveAddon, LiveCatalogResponse, LiveCheckResponse, LiveHomeResponse, LiveResolveResponse,
+  LiveSearchResponse, LiveStatusResponse, PlaybackPreferences,
 } from '@arrflix/shared';
 import { getExecutionContextSafe } from '../lib/edgeCache';
 import {
-  fetchManifest, isLiveManifest, listLiveAddons, liveCatalog, liveHome, LiveError, liveResolve, liveSearch,
+  fetchManifest, isLiveManifest, listLiveAddons, liveCatalog, liveCheck, liveHome, LiveError, liveResolve, liveSearch,
   normalizeManifestUrl, relayResponse,
 } from '../lib/live';
 import { resolveRequestedProfileKidsMode } from '../lib/profilePin';
@@ -20,34 +20,38 @@ function failure(c: Context<AppEnv>, err: unknown) {
   return c.json({ error: 'Live TV is unavailable right now. Try again shortly.', code: 'LIVE_ERROR' }, 502);
 }
 
-/** Live channels aren't rated, so Kids profiles don't get live TV. */
-async function kidsBlocked(c: Context<AppEnv>): Promise<boolean> {
+/** The profile's preferences, or null for Kids profiles: live channels aren't rated. */
+async function liveProfile(c: Context<AppEnv>): Promise<PlaybackPreferences | null> {
   const user = c.get('user');
-  if (!user) return true;
+  if (!user) return null;
   const mode = await resolveRequestedProfileKidsMode(c.env.DB, user.id, c.req.header('X-Profile-Id') || c.req.query('profileId'), c.req.header('X-Profile-Unlock'));
-  return !mode.ok || mode.kidsSafe;
+  return !mode.ok || mode.kidsSafe ? null : mode.preferences;
 }
+
+const KIDS_BLOCKED = { error: 'Live TV isn’t available on Kids profiles.', code: 'FORBIDDEN' } as const;
 
 liveRoutes.use('/live/*', requireActiveUser);
 
 liveRoutes.get('/live/status', async (c) => {
-  const available = !(await kidsBlocked(c)) && (await listLiveAddons(c.env)).length > 0;
+  const available = Boolean(await liveProfile(c)) && (await listLiveAddons(c.env)).length > 0;
   return c.json<LiveStatusResponse>({ available });
 });
 
 liveRoutes.get('/live/home', async (c) => {
-  if (await kidsBlocked(c)) return c.json<LiveHomeResponse>({ configured: false, rows: [] });
+  const prefs = await liveProfile(c);
+  if (!prefs) return c.json<LiveHomeResponse>({ configured: false, rows: [], genres: [] });
   try {
-    return c.json<LiveHomeResponse>(await liveHome(c.env, getExecutionContextSafe(c)));
+    return c.json<LiveHomeResponse>(await liveHome(c.env, prefs, getExecutionContextSafe(c)));
   } catch (err) {
     return failure(c, err);
   }
 });
 
 liveRoutes.get('/live/catalog/:rowId', async (c) => {
-  if (await kidsBlocked(c)) return c.json({ error: 'Live TV isn’t available on Kids profiles.', code: 'FORBIDDEN' }, 403);
+  const prefs = await liveProfile(c);
+  if (!prefs) return c.json(KIDS_BLOCKED, 403);
   try {
-    const row = await liveCatalog(c.env, c.req.param('rowId'), c.req.query('genre') || undefined, getExecutionContextSafe(c));
+    const row = await liveCatalog(c.env, c.req.param('rowId'), c.req.query('genre') || undefined, prefs, getExecutionContextSafe(c));
     return c.json<LiveCatalogResponse>({ row });
   } catch (err) {
     return failure(c, err);
@@ -55,23 +59,45 @@ liveRoutes.get('/live/catalog/:rowId', async (c) => {
 });
 
 liveRoutes.get('/live/search', async (c) => {
-  if (await kidsBlocked(c)) return c.json<LiveSearchResponse>({ channels: [] });
+  const prefs = await liveProfile(c);
+  if (!prefs) return c.json<LiveSearchResponse>({ channels: [] });
   try {
-    return c.json<LiveSearchResponse>({ channels: await liveSearch(c.env, c.req.query('q') ?? '', getExecutionContextSafe(c)) });
+    return c.json<LiveSearchResponse>({ channels: await liveSearch(c.env, c.req.query('q') ?? '', prefs, getExecutionContextSafe(c)) });
+  } catch (err) {
+    return failure(c, err);
+  }
+});
+
+// Measure channels' stream quality (the Live TV page asks for channels it hasn't seen checked).
+liveRoutes.post('/live/check', async (c) => {
+  const prefs = await liveProfile(c);
+  if (!prefs) return c.json(KIDS_BLOCKED, 403);
+  const body = await c.req.json<{ channelIds?: unknown }>().catch(() => null);
+  const ids = Array.isArray(body?.channelIds)
+    ? body!.channelIds.filter((id): id is string => typeof id === 'string' && id.length > 0 && id.length <= 500).slice(0, 12)
+    : [];
+  if (!ids.length) return c.json({ error: 'Choose channels to check.', code: 'INVALID_INPUT' }, 400);
+  try {
+    return c.json<LiveCheckResponse>({ results: await liveCheck(c.env, ids, prefs, getExecutionContextSafe(c)) });
   } catch (err) {
     return failure(c, err);
   }
 });
 
 liveRoutes.post('/live/resolve', async (c) => {
-  if (await kidsBlocked(c)) return c.json({ error: 'Live TV isn’t available on Kids profiles.', code: 'FORBIDDEN' }, 403);
+  const prefs = await liveProfile(c);
+  if (!prefs) return c.json(KIDS_BLOCKED, 403);
   const body = await c.req.json<{ channelId?: string }>().catch(() => null);
   if (!body?.channelId || typeof body.channelId !== 'string' || body.channelId.length > 500) {
     return c.json({ error: 'Choose a channel.', code: 'INVALID_INPUT' }, 400);
   }
   try {
-    const resolved = await liveResolve(c.env, body.channelId, getExecutionContextSafe(c));
-    if (!resolved.streams.length) return c.json({ error: 'This channel isn’t broadcasting right now.', code: 'NO_STREAMS' }, 404);
+    const { filtered, ...resolved } = await liveResolve(c.env, body.channelId, prefs, getExecutionContextSafe(c));
+    if (!resolved.streams.length) {
+      return filtered > 0 && prefs.liveMinQuality !== 'any'
+        ? c.json({ error: `This channel has no ${prefs.liveMinQuality} stream right now. Lower the minimum quality in Live TV settings to watch it anyway.`, code: 'BELOW_MIN_QUALITY' }, 404)
+        : c.json({ error: 'This channel isn’t broadcasting right now.', code: 'NO_STREAMS' }, 404);
+    }
     c.header('Cache-Control', 'no-store');
     return c.json<LiveResolveResponse>(resolved);
   } catch (err) {
@@ -87,7 +113,18 @@ liveRoutes.get('/live/relay/:token', async (c) => relayResponse(c.env, c.req.par
 liveRoutes.use('/admin/live-addons', requireActiveUser, requireAdmin);
 liveRoutes.use('/admin/live-addons/*', requireActiveUser, requireAdmin);
 
-liveRoutes.get('/admin/live-addons', async (c) => c.json<{ addons: LiveAddon[] }>({ addons: await listLiveAddons(c.env, true) }));
+liveRoutes.get('/admin/live-addons', async (c) => {
+  const addons = await listLiveAddons(c.env, true);
+  // Built-in addons are only known by URL; show their real names and whether they answer.
+  const named = await Promise.all(addons.map(async (addon) => {
+    if (!addon.builtIn) return addon;
+    const manifest = await fetchManifest(addon.manifestUrl, getExecutionContextSafe(c)).catch(() => null);
+    return manifest
+      ? { ...addon, name: manifest.name?.trim() || addon.name }
+      : { ...addon, error: 'The addon isn’t answering right now.' };
+  }));
+  return c.json<{ addons: LiveAddon[] }>({ addons: named });
+});
 
 liveRoutes.post('/admin/live-addons', async (c) => {
   const body = await c.req.json<AddLiveAddonRequest>().catch(() => null);

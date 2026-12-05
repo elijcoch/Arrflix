@@ -20,7 +20,9 @@
     "APP_NAME": "Arrflix",
     "TMDB_BASE_URL": "https://api.themoviedb.org/3",
     "TORBOX_BASE_URL": "https://api.torbox.app",
-    "TORRENTIO_BASE_URL": "https://torrentio.strem.fun"
+    "TORRENTIO_BASE_URL": "https://torrentio.strem.fun",
+    // Live TV addons always offered (more can be added in Admin → Live TV). USA TV Next: US channels.
+    "LIVE_TV_ADDONS": "https://raw.githubusercontent.com/yowmamasita/usa-tv-next/main/manifest.json"
   },
   // Secrets (TMDB_API_KEY, OWNER_EMAIL, debrid keys, …) are set with `npx wrangler secret put <NAME>`
   // or `.dev.vars` locally — see README → Configuration.

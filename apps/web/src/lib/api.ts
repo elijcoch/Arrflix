@@ -1,4 +1,11 @@
 import type {
+  LiveAddon,
+  LiveCatalogResponse,
+  LiveCheckResponse,
+  LiveHomeResponse,
+  LiveResolveResponse,
+  LiveSearchResponse,
+  LiveStatusResponse,
   AdminOverviewResponse,
   AdminDebridItemRef,
   AuthConfig,
@@ -103,6 +110,32 @@ async function requestJson<T>(path: string, init: RequestInit = {}): Promise<T> 
 }
 
 export const api = {
+  // Live TV (Stremio-compatible addons with "tv" catalogs)
+  liveStatus: (profileId: string) => requestProfileJson<LiveStatusResponse>(profileId, '/api/live/status'),
+  liveHome: (profileId: string) => requestProfileJson<LiveHomeResponse>(profileId, '/api/live/home'),
+  liveCatalog: (profileId: string, rowId: string, genre?: string) => requestProfileJson<LiveCatalogResponse>(
+    profileId, `/api/live/catalog/${encodeURIComponent(rowId)}${genre ? `?genre=${encodeURIComponent(genre)}` : ''}`,
+  ),
+  liveSearch: (profileId: string, query: string) => requestProfileJson<LiveSearchResponse>(
+    profileId, `/api/live/search?q=${encodeURIComponent(query)}`,
+  ),
+  liveCheck: (profileId: string, channelIds: string[]) => requestProfileJson<LiveCheckResponse>(
+    profileId, '/api/live/check', { method: 'POST', body: JSON.stringify({ channelIds }) },
+  ),
+  liveResolve: (profileId: string, channelId: string) => requestProfileJson<LiveResolveResponse>(
+    profileId, '/api/live/resolve', { method: 'POST', body: JSON.stringify({ channelId }) },
+  ),
+  listLiveAddons: (profileId: string) => requestProfileJson<{ addons: LiveAddon[] }>(profileId, '/api/admin/live-addons'),
+  addLiveAddon: (profileId: string, manifestUrl: string) => requestProfileJson<{ addon: LiveAddon }>(
+    profileId, '/api/admin/live-addons', { method: 'POST', body: JSON.stringify({ manifestUrl }) },
+  ),
+  setLiveAddonEnabled: (profileId: string, id: string, enabled: boolean) => requestProfileJson<{ ok: true }>(
+    profileId, `/api/admin/live-addons/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ enabled }) },
+  ),
+  removeLiveAddon: (profileId: string, id: string) => requestProfileJson<{ ok: true }>(
+    profileId, `/api/admin/live-addons/${encodeURIComponent(id)}`, { method: 'DELETE' },
+  ),
+
   // Auth & Invites
   getSession: () => requestJson<AuthSession>('/api/auth/me'),
   getAuthConfig: () => requestJson<AuthConfig>('/api/auth/config'),

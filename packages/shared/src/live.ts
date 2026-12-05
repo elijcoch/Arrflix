@@ -20,6 +20,8 @@ export interface LiveChannel {
   background: string | null;
   genres: string[];
   description: string | null;
+  /** Best verified picture height across the channel's streams (null until checked). */
+  quality?: number | null;
 }
 
 export interface LiveRow {
@@ -32,11 +34,15 @@ export interface LiveRow {
   total: number;
   /** Category filters the addon offers for this catalog, if any. */
   genres: string[];
+  /** Set when the row shows one category of the catalog; "View all" opens on it. */
+  genre?: string;
 }
 
 export interface LiveHomeResponse {
   configured: boolean;
   rows: LiveRow[];
+  /** Every category the addons offer, for the Live TV settings (hidden ones included). */
+  genres: string[];
 }
 
 export interface LiveCatalogResponse {
@@ -57,8 +63,15 @@ export interface LiveStream {
   url: string;
   /** Request headers the stream needs (from the addon's proxy hints), for native players. */
   headers?: Record<string, string>;
-  /** The same stream through this server, for browsers blocked by the source's CORS rules. */
+  /**
+   * The same stream through this server: works around CORS and required headers, and drops
+   * playlist variants below the profile's minimum live quality.
+   */
   relayUrl: string;
+  /** Verified picture height of the best variant (null when the source doesn't say). */
+  height: number | null;
+  /** Video codec of the best variant (e.g. `avc1.640028`, `hvc1.1.6.L120.B0`), when stated. */
+  codec: string | null;
 }
 
 export interface LiveResolveResponse {
@@ -68,6 +81,13 @@ export interface LiveResolveResponse {
 
 export interface LiveStatusResponse {
   available: boolean;
+}
+
+/** Result of checking channels' stream quality against the profile's minimum. */
+export type LiveCheckStatus = 'ok' | 'below' | 'unknown';
+
+export interface LiveCheckResponse {
+  results: Record<string, { status: LiveCheckStatus; quality: number | null }>;
 }
 
 export interface AddLiveAddonRequest {
