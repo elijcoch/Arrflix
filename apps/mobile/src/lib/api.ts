@@ -19,6 +19,10 @@ import type {
   SignInResponse,
   SubtitleTrack,
   WatchHistoryItem,
+  LiveGuideResponse,
+  LiveHomeResponse,
+  LiveResolveResponse,
+  LiveStatusResponse,
 } from '@arrflix/shared';
 import { fetch } from 'expo/fetch';
 import { Platform } from 'react-native';
@@ -164,6 +168,12 @@ export function makeApi(login: Login, access: ProfileAccess | null, onExpired?: 
       `profiles/${encodeURIComponent(id)}`, { method: 'PATCH', body: { preferences } },
     ),
     linkDevice: () => request<PairingCodeResponse>('auth/pair/start', { method: 'POST' }),
+    liveStatus: (signal?: AbortSignal) => request<LiveStatusResponse>('live/status', { signal }),
+    liveHome: (signal?: AbortSignal) => request<LiveHomeResponse>('live/home', { signal }),
+    liveGuide: (from: number, page: number, query: string, signal?: AbortSignal) => request<LiveGuideResponse>(
+      `live/guide?from=${from}&page=${page}&q=${encodeURIComponent(query)}`, { signal },
+    ),
+    liveResolve: (channelId: string, signal: AbortSignal) => request<LiveResolveResponse>('live/resolve', { method: 'POST', body: { channelId }, signal }),
     subtitles: (params: {
       tmdbId: number; mediaType: MediaType; imdbId?: string | null; season?: number; episode?: number;
       languages: string[]; release?: string | null; hash?: string | null;

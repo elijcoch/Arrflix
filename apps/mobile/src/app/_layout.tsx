@@ -33,6 +33,7 @@ function Routes() {
             <Stack.Screen name="(tabs)" />
             <Stack.Screen name="title/[type]/[id]" options={{ presentation: 'modal' }} />
             <Stack.Screen name="player/[type]/[id]" options={{ presentation: 'fullScreenModal', gestureEnabled: false, animation: 'none' }} />
+            <Stack.Screen name="live/[id]" options={{ presentation: 'fullScreenModal', gestureEnabled: false, animation: 'none' }} />
           </Stack.Protected>
         </Stack>
       )}

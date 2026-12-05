@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import {
   assessStreamQualityWarning,
+  castFileExtension,
   isCastable,
   describeDownloadStage,
   DOWNLOAD_FAILED,
@@ -93,10 +94,12 @@ const ATTEMPT_TIMEOUT_MS = 25_000;
 
 type SourceFilterId = 'all' | 'ready' | 'castable' | '2160p' | '1080p' | '720p' | 'sd';
 /** Quick filters for the source picker; a filter only shows when at least one source matches it. */
-const SOURCE_FILTERS: Array<{ id: SourceFilterId; label: string; test: (source: StreamSource) => boolean }> = [
+const sourceFilterOptions = (canCast: (source: StreamSource) => boolean): Array<{
+  id: SourceFilterId; label: string; test: (source: StreamSource) => boolean;
+}> => [
   { id: 'all', label: 'All', test: () => true },
   { id: 'ready', label: 'Ready', test: (source) => source.cached },
-  { id: 'castable', label: 'Castable', test: (source) => isCastable(source) },
+  { id: 'castable', label: 'Castable', test: canCast },
   { id: '2160p', label: '4K', test: (source) => source.quality === '2160p' },
   { id: '1080p', label: '1080p', test: (source) => source.quality === '1080p' },
   { id: '720p', label: '720p', test: (source) => source.quality === '720p' },
@@ -416,14 +419,21 @@ export function VideoPlayer({
     }
     return list;
   }, [selectedSource, alternatives]);
+  const canCastSource = useCallback((source: StreamSource) => isCastable(
+    source,
+    source.id === selectedSource?.id && playbackUrl
+      ? { format: playbackFormat, fileName: playbackFile?.name, url: playbackUrl }
+      : undefined,
+  ), [playbackFile?.name, playbackFormat, playbackUrl, selectedSource?.id]);
   const [sourceFilter, setSourceFilter] = useState<SourceFilterId>('all');
   const sourceFilters = useMemo(
-    () => SOURCE_FILTERS.filter((filter) => filter.id === 'all' || allSources.some(filter.test)),
-    [allSources],
+    () => sourceFilterOptions(canCastSource).filter((filter) => filter.id === 'all' || allSources.some(filter.test)),
+    [allSources, canCastSource],
   );
-  const activeSourceFilter = sourceFilters.find((filter) => filter.id === sourceFilter) ?? SOURCE_FILTERS[0]!;
+  const activeSourceFilter = sourceFilters.find((filter) => filter.id === sourceFilter) ?? sourceFilters[0]!;
   const visibleSources = useMemo(
-    () => allSources.filter((source) => source.id === selectedSource?.id || activeSourceFilter.test(source)),
+    () => allSources.filter((source) => activeSourceFilter.test(source)
+      || (activeSourceFilter.id !== 'castable' && source.id === selectedSource?.id)),
     [allSources, activeSourceFilter, selectedSource?.id],
   );
 
@@ -1497,12 +1507,12 @@ export function VideoPlayer({
     setCastPending(true);
     try {
       const url = new URL(castPlaybackUrl ?? playbackUrl, window.location.origin);
+      const extension = castFileExtension(selectedSource, { format: playbackFormat, fileName: playbackFile?.name, url: playbackUrl });
+      if (playbackFormat === 'direct' && extension === 'mkv') {
+        throw new Error('This MKV needs to be converted to HLS or MP4 before it can cast. Choose another source to play on your TV.');
+      }
       if (!castPlaybackUrl && url.origin === window.location.origin && url.pathname.startsWith('/api/stream/')) {
         throw new Error('This stream needs a new playback link to cast. Reopen the title and try again.');
-      }
-      const extension = /\.(\w+)$/.exec(playbackFile?.name ?? url.pathname)?.[1]?.toLowerCase();
-      if (playbackFormat === 'direct' && extension === 'mkv') {
-        throw new Error('This source is an MKV file. Choose an HLS or MP4 source to play it on your TV.');
       }
       const contentType = playbackFormat === 'hls' ? 'application/x-mpegURL' :
         ({ webm: 'video/webm', ts: 'video/mp2t' } as Record<string, string>)[extension ?? ''] ?? 'video/mp4';
@@ -2481,10 +2491,10 @@ export function VideoPlayer({
                               {srcWarning?.reason === 'theater_cam' && (
                                 <span className="text-amber-300">CAM / Low quality</span>
                               )}
-                              {isCastable(src) && (
+                              {canCastSource(src) && (
                                 <span
                                   className="inline-flex items-center gap-1 text-sky-300"
-                                  title="Plays on Chromecast or AirPlay as-is, at full quality"
+                                  title="Expected to work on common Google Cast receivers"
                                 >
                                   <Cast className="h-3 w-3" aria-hidden="true" />
                                   Castable

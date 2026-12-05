@@ -16,7 +16,8 @@
   "dependencies": {
     "@arrflix/shared": "*",
     "hono": "^4.13.22",
-    "jose": "^6.2.18"
+    "jose": "^6.2.18",
+    "saxes": "^6.0.0"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.9.2",

@@ -1,33 +1,45 @@
-import type { LiveAddon } from '@arrflix/shared';
+import type { LiveAddon, LiveGuideConfig } from '@arrflix/shared';
 import { Loader2, Plus, Radio, Trash2 } from 'lucide-react';
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { api, ApiError } from '../lib/api';
+
+type Feedback = { message: string; error: boolean };
 
 /** Admin: the Stremio-compatible addons that provide Live TV channels. */
 export function LiveAddonsAdmin({ profileId }: { profileId: string }) {
   const [addons, setAddons] = useState<LiveAddon[] | null>(null);
   const [url, setUrl] = useState('');
+  const [guide, setGuide] = useState<LiveGuideConfig>();
+  const [guideUrl, setGuideUrl] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const [addonFeedback, setAddonFeedback] = useState<Feedback>();
+  const [guideFeedback, setGuideFeedback] = useState<Feedback>();
 
-  const load = useCallback(() => {
-    api.listLiveAddons(profileId)
+  const loadAddons = useCallback(() => {
+    return api.listLiveAddons(profileId)
       .then(({ addons: list }) => setAddons(list))
-      .catch((failure) => setError(failure instanceof ApiError ? failure.message : 'Couldn’t load live TV sources.'));
+      .catch((failure) => setAddonFeedback({ message: failure instanceof ApiError ? failure.message : 'Couldn’t load live TV sources.', error: true }));
   }, [profileId]);
-  useEffect(load, [load]);
+  useEffect(() => {
+    let active = true;
+    void loadAddons();
+    void api.liveGuideConfig(profileId)
+      .then((config) => { if (active) setGuide((current) => current ?? config); })
+      .catch(() => { if (active) setGuideFeedback({ message: 'Couldn’t load guide settings.', error: true }); });
+    return () => { active = false; };
+  }, [loadAddons, profileId]);
 
-  const run = async (key: string, action: () => Promise<unknown>, done: string) => {
+  const run = async (key: string, action: () => Promise<unknown>, done: string, scope: 'addon' | 'guide' = 'addon') => {
+    if (busy !== null) return;
+    const setFeedback = scope === 'guide' ? setGuideFeedback : setAddonFeedback;
     setBusy(key);
-    setError('');
-    setNotice('');
+    setFeedback(undefined);
     try {
       await action();
-      setNotice(done);
-      load();
+      setFeedback({ message: done, error: false });
+      if (scope === 'addon') await loadAddons();
     } catch (failure) {
-      setError(failure instanceof ApiError ? failure.message : 'That didn’t work. Try again.');
+      setFeedback({ message: failure instanceof ApiError ? failure.message : 'That didn’t work. Try again.', error: true });
     } finally {
       setBusy(null);
     }
@@ -40,6 +52,15 @@ export function LiveAddonsAdmin({ profileId }: { profileId: string }) {
       await api.addLiveAddon(profileId, url.trim());
       setUrl('');
     }, 'Live TV source added. Its channels now appear under Live TV.');
+  };
+
+  const saveGuide = (event: FormEvent) => {
+    event.preventDefault();
+    if (!guideUrl.trim()) return;
+    void run('guide', async () => {
+      setGuide(await api.setLiveGuideConfig(profileId, guideUrl.trim()));
+      setGuideUrl('');
+    }, 'Guide feed saved.', 'guide');
   };
 
   return (
@@ -61,18 +82,19 @@ export function LiveAddonsAdmin({ profileId }: { profileId: string }) {
             type="url"
             inputMode="url"
             value={url}
-            onChange={(event) => setUrl(event.target.value)}
+            onChange={(event) => { setUrl(event.target.value); setAddonFeedback(undefined); }}
+            aria-invalid={addonFeedback?.error}
+            aria-describedby={addonFeedback ? 'live-addon-feedback' : undefined}
             placeholder="https://example.com/manifest.json"
             className="min-h-11 w-full rounded border border-white/15 bg-black/40 px-3 text-sm text-white placeholder:text-[#8C8C8C] focus:border-white focus:outline-none"
           />
         </label>
-        <button type="submit" disabled={busy === 'add' || !url.trim()} className="inline-flex min-h-11 items-center justify-center gap-2 rounded bg-white px-4 text-sm font-semibold text-black hover:bg-white/85 disabled:opacity-50">
+        <button type="submit" disabled={busy !== null || !url.trim()} className="inline-flex min-h-11 items-center justify-center gap-2 rounded bg-white px-4 text-sm font-semibold text-black hover:bg-white/85 disabled:opacity-50">
           {busy === 'add' ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Plus className="h-4 w-4" aria-hidden="true" />}
           Add source
         </button>
       </form>
-      {error ? <p role="alert" className="mt-2 text-sm text-[#FF8A8A]">{error}</p> : null}
-      {notice ? <p role="status" className="mt-2 text-sm text-[#B9EDC5]">{notice}</p> : null}
+      {addonFeedback ? <FormFeedback id="live-addon-feedback" feedback={addonFeedback} /> : null}
 
       <ul className="mt-4 divide-y divide-white/10">
         {addons === null ? (
@@ -93,7 +115,7 @@ export function LiveAddonsAdmin({ profileId }: { profileId: string }) {
                   <input
                     type="checkbox"
                     checked={addon.enabled}
-                    disabled={busy === addon.id}
+                    disabled={busy !== null}
                     onChange={(event) => void run(addon.id, () => api.setLiveAddonEnabled(profileId, addon.id, event.target.checked), event.target.checked ? `${addon.name} turned on.` : `${addon.name} turned off.`)}
                     className="h-4 w-4 accent-[#E50914]"
                   />
@@ -102,7 +124,7 @@ export function LiveAddonsAdmin({ profileId }: { profileId: string }) {
                 <button
                   type="button"
                   onClick={() => void run(addon.id, () => api.removeLiveAddon(profileId, addon.id), `${addon.name} removed.`)}
-                  disabled={busy === addon.id}
+                  disabled={busy !== null}
                   aria-label={`Remove ${addon.name}`}
                   className="flex h-11 w-11 items-center justify-center rounded text-[#B3B3B3] hover:bg-white/10 hover:text-white disabled:opacity-50"
                 >
@@ -113,6 +135,54 @@ export function LiveAddonsAdmin({ profileId }: { profileId: string }) {
           </li>
         ))}
       </ul>
+      <div className="mt-5 border-t border-white/10 pt-4">
+        <h3 className="text-sm font-semibold text-white">Programme guide</h3>
+        <p className="mt-1 text-sm text-[#B3B3B3]">
+          Arrflix uses schedules supplied by compatible addons. Add an XMLTV or XMLTV.gz feed to fill in listings for other channels.
+        </p>
+        {guide?.xmltvHost ? (
+          <p className="mt-2 text-sm text-[#B9EDC5]">XMLTV feed from {guide.xmltvHost}</p>
+        ) : guide?.defaultHost ? (
+          <p className="mt-2 text-sm text-[#B3B3B3]">Using {guide.defaultHost} listings for USA TV channels by default.</p>
+        ) : null}
+        <form className="mt-3 flex flex-wrap gap-2" onSubmit={saveGuide}>
+          <label className="min-w-56 flex-1">
+            <span className="sr-only">XMLTV feed URL</span>
+            <input
+              type="url"
+              value={guideUrl}
+              onChange={(event) => { setGuideUrl(event.target.value); setGuideFeedback(undefined); }}
+              aria-invalid={guideFeedback?.error}
+              aria-describedby={guideFeedback ? 'live-guide-feedback' : undefined}
+              placeholder="https://example.com/guide.xml"
+              maxLength={4000}
+              className="min-h-11 w-full rounded border border-white/15 bg-black/40 px-3 text-sm text-white placeholder:text-[#8C8C8C] focus:border-white focus:outline-none"
+            />
+          </label>
+          <button type="submit" disabled={busy !== null || !guideUrl.trim()} className="min-h-11 rounded bg-white px-4 text-sm font-semibold text-black hover:bg-white/85 disabled:opacity-50">
+            {busy === 'guide' ? 'Checking feed…' : 'Save guide feed'}
+          </button>
+          {guide?.xmltvHost ? (
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={() => void run('remove-guide', async () => setGuide(await api.setLiveGuideConfig(profileId, null)), 'Guide feed removed.', 'guide')}
+              className="min-h-11 rounded border border-white/15 px-4 text-sm font-semibold text-white hover:bg-white/10 disabled:opacity-50"
+            >
+              Remove feed
+            </button>
+          ) : null}
+        </form>
+        {guideFeedback ? <FormFeedback id="live-guide-feedback" feedback={guideFeedback} /> : null}
+      </div>
     </section>
+  );
+}
+
+function FormFeedback({ id, feedback }: { id: string; feedback: Feedback }) {
+  return (
+    <p id={id} role={feedback.error ? 'alert' : 'status'} className={`mt-2 text-sm ${feedback.error ? 'text-[#FF8A8A]' : 'text-[#B9EDC5]'}`}>
+      {feedback.message}
+    </p>
   );
 }

@@ -54,11 +54,13 @@ export function titleHref(item: Pick<Cover, 'id' | 'mediaType' | 'season' | 'epi
   };
 }
 
-export function playerHref(item: Pick<MediaItem, 'id' | 'mediaType'>, season?: number, episode?: number): Href {
+/** `from: 'title'` when opened from the title's own page, so the player's info button goes back to it. */
+export function playerHref(item: Pick<MediaItem, 'id' | 'mediaType'>, season?: number, episode?: number, from?: 'title'): Href {
   return {
     pathname: '/player/[type]/[id]',
     params: {
       type: item.mediaType, id: String(item.id),
+      ...(from ? { from } : {}),
       ...(season === undefined || episode === undefined ? {} : { season: String(season), episode: String(episode) }),
     },
   };

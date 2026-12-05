@@ -114,3 +114,39 @@ CREATE TABLE IF NOT EXISTS auth_attempts (
   window_start INTEGER NOT NULL,
   attempts INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS live_addons (
+  id TEXT PRIMARY KEY,
+  manifest_url TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  position INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS live_stream_quality (
+  url_hash TEXT PRIMARY KEY,
+  height INTEGER NOT NULL,
+  video_codec TEXT,
+  checked_at INTEGER NOT NULL,
+  format TEXT
+);
+
+CREATE TABLE IF NOT EXISTS live_channel_quality (
+  channel_id TEXT PRIMARY KEY,
+  addon_id TEXT NOT NULL,
+  best_height INTEGER NOT NULL,
+  complete INTEGER NOT NULL DEFAULT 0,
+  checked_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_live_channel_quality_addon ON live_channel_quality(addon_id);
+
+CREATE TABLE IF NOT EXISTS live_relay_key (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  secret TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS live_guide_config (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  xmltv_url TEXT NOT NULL
+);

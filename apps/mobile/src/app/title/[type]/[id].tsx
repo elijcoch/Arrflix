@@ -101,14 +101,14 @@ function TitleDetails({ id, type, target }: { id: number; type: MediaType; targe
           {title.runtime ? <Text style={text.body}>{title.runtime} min</Text> : null}
         </View>
         {upcoming ? <Button label={upcoming} icon="calendar" variant="light" disabled onPress={() => {}} /> : null}
-        {upcoming ? <Button label="Search for an early copy" icon="search" onPress={() => router.push(type === 'movie' ? playerHref(title) : playerHref(title, 1, 1))} /> : null}
-        {type === 'movie' && !upcoming ? <Button label={movieResume ? 'Resume' : 'Play'} icon="play" variant="light" onPress={() => router.push(playerHref(title))} /> : null}
+        {upcoming ? <Button label="Search for an early copy" icon="search" onPress={() => router.push(type === 'movie' ? playerHref(title, undefined, undefined, 'title') : playerHref(title, 1, 1, 'title'))} /> : null}
+        {type === 'movie' && !upcoming ? <Button label={movieResume ? 'Resume' : 'Play'} icon="play" variant="light" onPress={() => router.push(playerHref(title, undefined, undefined, 'title'))} /> : null}
         {type === 'movie' && movieResume ? <Progress value={watchedFraction(history[0])} /> : null}
         {showTarget && !upcoming ? (
           <Button
             label={`${showTarget.resume ? 'Resume' : 'Play'} S${showTarget.season} E${showTarget.episode}`}
             icon="play" variant="light"
-            onPress={() => router.push(playerHref(title, showTarget.season, showTarget.episode))}
+            onPress={() => router.push(playerHref(title, showTarget.season, showTarget.episode, 'title'))}
           />
         ) : null}
         {showProgress ? <Progress value={watchedFraction(showProgress)} /> : null}
@@ -177,7 +177,7 @@ function Episodes({ title, history, target }: { title: MediaDetails; history: Wa
               accessibilityRole="button"
               accessibilityLabel={`Play episode ${episode.episodeNumber}, ${episode.name}`}
               style={({ pressed }) => [styles.episode, pressed && { opacity: 0.65 }]}
-              onPress={() => { tap(); router.push(playerHref(title, episode.seasonNumber, episode.episodeNumber)); }}
+              onPress={() => { tap(); router.push(playerHref(title, episode.seasonNumber, episode.episodeNumber, 'title')); }}
             >
               <View style={styles.still}>
                 <Artwork uri={tmdbImage(episode.stillPath, 'w342')} style={StyleSheet.absoluteFill} />

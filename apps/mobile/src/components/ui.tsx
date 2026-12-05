@@ -17,6 +17,20 @@ export const colors = {
 export const Icon = Ionicons;
 export type IconName = ComponentProps<typeof Icon>['name'];
 
+const SCRIM_STOPS: Array<[number, number]> = [
+  [1, 0], [0.987, 8.1], [0.951, 15.5], [0.896, 22.5], [0.825, 29], [0.741, 35.3], [0.648, 41.2], [0.55, 47.1],
+  [0.45, 52.9], [0.352, 58.8], [0.259, 64.7], [0.175, 71], [0.104, 77.5], [0.049, 84.5], [0.013, 91.9], [0, 100],
+];
+
+/**
+ * An eased fade (16 stops on an ease-in-out curve) for `backgroundImage`: a two-stop gradient
+ * shows bands and a hard edge where it ends; this melts into the picture behind it.
+ */
+export function easedScrim(direction: 'to bottom' | 'to top', alpha = 0.9, rgb = '0, 0, 0'): string {
+  const stops = SCRIM_STOPS.map(([a, at]) => `rgba(${rgb}, ${Math.round(alpha * a * 1000) / 1000}) ${at}%`).join(', ');
+  return `linear-gradient(${direction}, ${stops})`;
+}
+
 export function tap() {
   void Haptics.selectionAsync().catch(() => {});
 }
@@ -52,13 +66,17 @@ export function Button({
   );
 }
 
-export function IconButton({ icon, label, onPress }: { icon: IconName; label: string; onPress(): void }) {
+export function IconButton({ icon, label, onPress, disabled = false }: {
+  icon: IconName; label: string; onPress(): void; disabled?: boolean;
+}) {
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityState={{ disabled }}
+      disabled={disabled}
       onPress={() => { tap(); onPress(); }}
-      style={({ pressed }) => [styles.iconButton, pressed && styles.dim]}
+      style={({ pressed }) => [styles.iconButton, (pressed || disabled) && styles.dim]}
     >
       <Icon name={icon} size={23} color={colors.white} />
     </Pressable>

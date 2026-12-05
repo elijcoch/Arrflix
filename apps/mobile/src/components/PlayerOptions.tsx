@@ -1,4 +1,4 @@
-import { isCastable, type StreamSource } from '@arrflix/shared';
+import type { StreamSource } from '@arrflix/shared';
 import { useMemo, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -21,7 +21,9 @@ export function PlayerOptions({ title, options, filters, close }: {
     [filters, options],
   );
   const active = available.find((filter) => filter.id === filterId);
-  const visible = active ? options.filter((option) => option.selected || active.matches(option.id)) : options;
+  const visible = active
+    ? options.filter((option) => active.matches(option.id) || (active.id !== 'castable' && option.selected))
+    : options;
 
   return (
     <Modal
@@ -108,23 +110,23 @@ export function sourceSummary(source: StreamSource) {
   ].filter(Boolean).join(' · ');
 }
 
-export function sourceBadges(source: StreamSource, captureWarning: boolean): Badge[] {
+export function sourceBadges(source: StreamSource, captureWarning: boolean, castable: boolean): Badge[] {
   return [
     source.cached ? { label: 'Ready to play', tone: 'ready' as const } : { label: 'Needs download', tone: 'download' as const },
-    ...(isCastable(source) ? [{ label: 'Castable', tone: 'cast' as const }] : []),
+    ...(castable ? [{ label: 'Castable', tone: 'cast' as const }] : []),
     ...(captureWarning ? [{ label: 'CAM / low quality', tone: 'warning' as const }] : []),
   ];
 }
 
 /** Quick filters for the source list, matching the web player's. */
-export function sourceFilters(sources: StreamSource[]): OptionFilter[] {
+export function sourceFilters(sources: StreamSource[], canCast: (source: StreamSource) => boolean): OptionFilter[] {
   const byId = new Map(sources.map((source) => [source.id, source]));
   const filter = (id: string, label: string, test: (source: StreamSource) => boolean): OptionFilter => ({
     id, label, matches: (optionId) => { const source = byId.get(optionId); return Boolean(source && test(source)); },
   });
   return [
     filter('ready', 'Ready', (source) => source.cached),
-    filter('castable', 'Castable', (source) => isCastable(source)),
+    filter('castable', 'Castable', canCast),
     filter('2160p', '4K', (source) => source.quality === '2160p'),
     filter('1080p', '1080p', (source) => source.quality === '1080p'),
     filter('720p', '720p', (source) => source.quality === '720p'),

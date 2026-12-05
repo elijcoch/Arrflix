@@ -1,6 +1,6 @@
 import { Hono, type Context } from 'hono';
 import type {
-  AddLiveAddonRequest, LiveAddon, LiveCatalogResponse, LiveCheckResponse, LiveHomeResponse, LiveResolveResponse,
+  AddLiveAddonRequest, LiveAddon, LiveCatalogResponse, LiveCheckResponse, LiveGuideResponse, LiveHomeResponse, LiveResolveResponse,
   LiveSearchResponse, LiveStatusResponse, PlaybackPreferences,
 } from '@arrflix/shared';
 import { getExecutionContextSafe } from '../lib/edgeCache';
@@ -8,6 +8,7 @@ import {
   fetchManifest, isLiveManifest, listLiveAddons, liveCatalog, liveCheck, liveHome, LiveError, liveResolve, liveSearch,
   normalizeManifestUrl, relayResponse,
 } from '../lib/live';
+import { liveGuide, liveGuideConfig, setLiveGuideConfig } from '../lib/liveGuide';
 import { resolveRequestedProfileKidsMode } from '../lib/profilePin';
 import { requireActiveUser, requireAdmin } from '../middleware/auth';
 import type { AppEnv } from '../types';
@@ -42,6 +43,19 @@ liveRoutes.get('/live/home', async (c) => {
   if (!prefs) return c.json<LiveHomeResponse>({ configured: false, rows: [], genres: [] });
   try {
     return c.json<LiveHomeResponse>(await liveHome(c.env, prefs, getExecutionContextSafe(c)));
+  } catch (err) {
+    return failure(c, err);
+  }
+});
+
+liveRoutes.get('/live/guide', async (c) => {
+  const prefs = await liveProfile(c);
+  if (!prefs) return c.json(KIDS_BLOCKED, 403);
+  c.header('Cache-Control', 'no-store');
+  try {
+    return c.json<LiveGuideResponse>(await liveGuide(c.env, prefs, {
+      from: c.req.query('from'), q: c.req.query('q'), page: c.req.query('page'),
+    }, getExecutionContextSafe(c)));
   } catch (err) {
     return failure(c, err);
   }
@@ -105,13 +119,32 @@ liveRoutes.post('/live/resolve', async (c) => {
   }
 });
 
-// The token is signed by this server and only covers URLs an addon returned (see lib/live.ts).
-liveRoutes.get('/live/relay/:token', async (c) => relayResponse(c.env, c.req.param('token'), c.req.header('Range')));
+liveRoutes.get('/live/relay/:token', async (c) => relayResponse(c.env, c.req.param('token'), c.req.header('Range'), new URL(c.req.url).searchParams));
 
 // ---- Admin: manage live TV addons --------------------------------------------------------------
 
 liveRoutes.use('/admin/live-addons', requireActiveUser, requireAdmin);
 liveRoutes.use('/admin/live-addons/*', requireActiveUser, requireAdmin);
+liveRoutes.use('/admin/live-guide', requireActiveUser, requireAdmin);
+
+liveRoutes.get('/admin/live-guide', async (c) => {
+  c.header('Cache-Control', 'no-store');
+  return c.json(await liveGuideConfig(c.env));
+});
+
+liveRoutes.put('/admin/live-guide', async (c) => {
+  const body = await c.req.json<{ xmltvUrl?: unknown }>().catch(() => null);
+  const input = body?.xmltvUrl;
+  if (input !== null && (typeof input !== 'string' || !input.trim() || input.length > 4000)) {
+    return c.json({ error: 'Enter an XMLTV feed URL.', code: 'INVALID_INPUT' }, 400);
+  }
+  try {
+    c.header('Cache-Control', 'no-store');
+    return c.json(await setLiveGuideConfig(c.env, input, getExecutionContextSafe(c)));
+  } catch (err) {
+    return failure(c, err);
+  }
+});
 
 liveRoutes.get('/admin/live-addons', async (c) => {
   const addons = await listLiveAddons(c.env, true);
@@ -128,7 +161,7 @@ liveRoutes.get('/admin/live-addons', async (c) => {
 
 liveRoutes.post('/admin/live-addons', async (c) => {
   const body = await c.req.json<AddLiveAddonRequest>().catch(() => null);
-  const manifestUrl = body?.manifestUrl ? normalizeManifestUrl(body.manifestUrl) : null;
+  const manifestUrl = typeof body?.manifestUrl === 'string' && body.manifestUrl.length <= 4000 ? normalizeManifestUrl(body.manifestUrl) : null;
   if (!manifestUrl) return c.json({ error: 'Paste the addon’s manifest URL (ending in manifest.json).', code: 'INVALID_INPUT' }, 400);
   let name: string;
   try {

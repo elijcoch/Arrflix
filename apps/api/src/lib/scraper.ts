@@ -38,6 +38,7 @@ import {
 const SCRAPER_CACHE_TTL_SECONDS = 1200; // 20 minutes
 const THIN_RESULT_CACHE_TTL_SECONDS = 90;
 const SCRAPER_TIMEOUT_MS = 4500;
+const ADDON_RETRY_DELAY_MS = 700;
 const MAX_CHECKCACHED_HASHES = 100;
 /** Stremio addons list best quality first; keep enough rows that 1080p/720p options survive a long 4K list. */
 const MAX_ADDON_STREAMS = 150;
@@ -457,17 +458,21 @@ async function queryPublicStremioAddon(
       : `movie/${streamId}.json`;
 
   try {
+    const deadline = performance.now() + SCRAPER_TIMEOUT_MS;
+    const signal = AbortSignal.timeout(SCRAPER_TIMEOUT_MS);
     const request = () => fetch(`${cleanBase}/stream/${streamTarget}`, {
       headers: { Accept: 'application/json', 'User-Agent': 'Arrflix/1.0' },
-      signal: AbortSignal.timeout(SCRAPER_TIMEOUT_MS),
+      signal,
     });
     let res = await request();
-    // Public addons rate-limit busy Cloudflare IPs now and then; one quick retry usually gets through.
-    if (res.status === 429 || res.status >= 500) {
-      await new Promise((resolve) => setTimeout(resolve, 700));
+    // A retry gets the remainder of the original search window so one slow addon cannot double it.
+    if ((res.status === 429 || res.status >= 500) && performance.now() + ADDON_RETRY_DELAY_MS < deadline) {
+      await res.body?.cancel();
+      await new Promise((resolve) => setTimeout(resolve, ADDON_RETRY_DELAY_MS));
       res = await request();
     }
     if (!res.ok) {
+      await res.body?.cancel();
       health?.failed();
       return [];
     }

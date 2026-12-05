@@ -1,10 +1,9 @@
 import type {
   LiveAddon,
-  LiveCatalogResponse,
-  LiveCheckResponse,
+  LiveGuideConfig,
+  LiveGuideResponse,
   LiveHomeResponse,
   LiveResolveResponse,
-  LiveSearchResponse,
   LiveStatusResponse,
   AdminOverviewResponse,
   AdminDebridItemRef,
@@ -112,18 +111,16 @@ async function requestJson<T>(path: string, init: RequestInit = {}): Promise<T> 
 export const api = {
   // Live TV (Stremio-compatible addons with "tv" catalogs)
   liveStatus: (profileId: string) => requestProfileJson<LiveStatusResponse>(profileId, '/api/live/status'),
-  liveHome: (profileId: string) => requestProfileJson<LiveHomeResponse>(profileId, '/api/live/home'),
-  liveCatalog: (profileId: string, rowId: string, genre?: string) => requestProfileJson<LiveCatalogResponse>(
-    profileId, `/api/live/catalog/${encodeURIComponent(rowId)}${genre ? `?genre=${encodeURIComponent(genre)}` : ''}`,
+  liveHome: (profileId: string, signal?: AbortSignal) => requestProfileJson<LiveHomeResponse>(profileId, '/api/live/home', { signal }),
+  liveGuide: (profileId: string, from: number, page: number, query: string, signal: AbortSignal) => requestProfileJson<LiveGuideResponse>(
+    profileId, `/api/live/guide?from=${from}&page=${page}&q=${encodeURIComponent(query)}`, { signal },
   ),
-  liveSearch: (profileId: string, query: string) => requestProfileJson<LiveSearchResponse>(
-    profileId, `/api/live/search?q=${encodeURIComponent(query)}`,
+  liveResolve: (profileId: string, channelId: string, signal?: AbortSignal) => requestProfileJson<LiveResolveResponse>(
+    profileId, '/api/live/resolve', { method: 'POST', body: JSON.stringify({ channelId }), signal },
   ),
-  liveCheck: (profileId: string, channelIds: string[]) => requestProfileJson<LiveCheckResponse>(
-    profileId, '/api/live/check', { method: 'POST', body: JSON.stringify({ channelIds }) },
-  ),
-  liveResolve: (profileId: string, channelId: string) => requestProfileJson<LiveResolveResponse>(
-    profileId, '/api/live/resolve', { method: 'POST', body: JSON.stringify({ channelId }) },
+  liveGuideConfig: (profileId: string) => requestProfileJson<LiveGuideConfig>(profileId, '/api/admin/live-guide'),
+  setLiveGuideConfig: (profileId: string, xmltvUrl: string | null) => requestProfileJson<LiveGuideConfig>(
+    profileId, '/api/admin/live-guide', { method: 'PUT', body: JSON.stringify({ xmltvUrl }) },
   ),
   listLiveAddons: (profileId: string) => requestProfileJson<{ addons: LiveAddon[] }>(profileId, '/api/admin/live-addons'),
   addLiveAddon: (profileId: string, manifestUrl: string) => requestProfileJson<{ addon: LiveAddon }>(

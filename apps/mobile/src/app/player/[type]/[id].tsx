@@ -1,20 +1,20 @@
 import {
-  assessStreamQualityWarning, describeDownloadStage, groupTracksByLanguage, normalizeTrackLanguage, trackLanguageLabel,
-  upcomingReleaseLabel, type EpisodeItem, type MediaDetails, type MediaType, type SubtitleTrack, type WatchHistoryItem,
+  assessStreamQualityWarning, describeDownloadStage, groupTracksByLanguage, isCastable, normalizeTrackLanguage, trackLanguageLabel,
+  upcomingReleaseLabel, type EpisodeItem, type MediaDetails, type MediaType, type StreamSource, type SubtitleTrack, type WatchHistoryItem,
 } from '@arrflix/shared';
 import { useEvent, useEventListener } from 'expo';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import { StatusBar } from 'expo-status-bar';
 import { isPictureInPictureSupported, useVideoPlayer, VideoAirPlayButton, VideoView, type VideoSource } from 'expo-video';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, AppState, Platform, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { PlayerControls } from '../../../components/PlayerControls';
 import { PlayerOptions, sourceBadges, sourceFilters, sourceSummary } from '../../../components/PlayerOptions';
 import { Button, Empty, IconButton, Loading, Progress, colors, text } from '../../../components/ui';
 import { errorMessage } from '../../../lib/api';
-import { canResume, playerHref, readEpisodeParams, readTitleParams, tmdbImage } from '../../../lib/media';
+import { canResume, playerHref, readEpisodeParams, readTitleParams, titleHref, tmdbImage } from '../../../lib/media';
 import { useArrflix, useSession } from '../../../lib/session';
 import { cueAt, defaultSubtitle, parseCaptions, type Cue } from '../../../lib/subtitles';
 import { useResource } from '../../../lib/useResource';
@@ -35,15 +35,24 @@ const pipSupported = (() => {
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 const NEXT_EPISODE_COUNTDOWN = 10;
 
+/** Opens the title's details page from the player (progress is saved as the player closes). */
+const ShowDetails = createContext<(() => void) | undefined>(undefined);
+
 export default function PlayerScreen() {
-  const params = useLocalSearchParams<{ type: string; id: string; season?: string; episode?: string }>();
+  const params = useLocalSearchParams<{ type: string; id: string; season?: string; episode?: string; from?: string }>();
   const title = readTitleParams(params);
   const episode = title?.type === 'tv' ? readEpisodeParams(params) : null;
+  const fromTitle = params.from === 'title';
   const router = useRouter();
   const close = useCallback(() => {
     if (router.canGoBack()) router.back();
     else router.replace('/home');
   }, [router]);
+  const showDetails = useCallback(() => {
+    if (!title) return;
+    if (fromTitle && router.canGoBack()) router.back();
+    else router.replace(titleHref({ id: title.id, mediaType: title.type, season: episode?.season, episode: episode?.episode }));
+  }, [episode?.episode, episode?.season, fromTitle, router, title?.id, title?.type]);
 
   useEffect(() => {
     void ScreenOrientation.unlockAsync().catch(() => {});
@@ -54,7 +63,9 @@ export default function PlayerScreen() {
     <SafeAreaView style={styles.screen} edges={['top', 'bottom', 'left', 'right']}>
       <StatusBar hidden />
       {title && (title.type === 'movie' || episode) ? (
-        <LoadPlayback key={`${title.type}-${title.id}-${episode?.season}-${episode?.episode}`} {...title} episode={episode} close={close} />
+        <ShowDetails.Provider value={showDetails}>
+          <LoadPlayback key={`${title.type}-${title.id}-${episode?.season}-${episode?.episode}`} {...title} episode={episode} close={close} fromTitle={fromTitle} />
+        </ShowDetails.Provider>
       ) : (
         <>
           <PlayerBar title="Playback" close={close} />
@@ -65,7 +76,9 @@ export default function PlayerScreen() {
   );
 }
 
-function LoadPlayback({ id, type, episode, close }: { id: number; type: MediaType; episode: EpisodeNumber | null; close(): void }) {
+function LoadPlayback({ id, type, episode, close, fromTitle }: {
+  id: number; type: MediaType; episode: EpisodeNumber | null; close(): void; fromTitle: boolean;
+}) {
   const api = useArrflix();
   const load = useCallback(async (signal: AbortSignal) => {
     const [title, history] = await Promise.all([api.details(type, id, signal), api.titleHistory(type, id, signal)]);
@@ -73,7 +86,7 @@ function LoadPlayback({ id, type, episode, close }: { id: number; type: MediaTyp
     return { title, entry };
   }, [api, episode?.episode, episode?.season, id, type]);
   const { data, error, refresh } = useResource(load);
-  if (data) return <Playback {...data} episode={episode} close={close} />;
+  if (data) return <Playback {...data} episode={episode} close={close} fromTitle={fromTitle} />;
   return (
     <>
       <PlayerBar title="Playback" close={close} />
@@ -82,11 +95,12 @@ function LoadPlayback({ id, type, episode, close }: { id: number; type: MediaTyp
   );
 }
 
-function Playback({ title, entry, episode, close }: {
+function Playback({ title, entry, episode, close, fromTitle }: {
   title: MediaDetails;
   entry?: WatchHistoryItem;
   episode: EpisodeNumber | null;
   close(): void;
+  fromTitle: boolean;
 }) {
   const api = useArrflix();
   const router = useRouter();
@@ -157,6 +171,12 @@ function Playback({ title, entry, episode, close }: {
 
   const episodeLabel = episode ? `S${episode.season} E${episode.episode}${episodes.current ? ` · ${episodes.current.name}` : ''}` : undefined;
   const choices = stream.selected ? [stream.selected, ...stream.alternatives.filter((item) => item.id !== stream.selected?.id)] : stream.alternatives;
+  const canCastSource = (source: StreamSource) => isCastable(
+    source,
+    source.id === stream.selected?.id && stream.ready
+      ? { format: stream.ready.format, fileName: stream.ready.file?.name, url: stream.ready.uri }
+      : undefined,
+  );
   // Theater captures (CAM/TS/screener) are only used when nothing better exists; ask before playing one.
   const captureWarning = stream.ready && stream.selected && stream.selected.id !== approvedCapture
     ? assessStreamQualityWarning(stream.selected)
@@ -201,7 +221,7 @@ function Playback({ title, entry, episode, close }: {
           }}
           retry={() => stream.select(stream.selected?.id)}
           next={episodes.next}
-          onNext={(next) => router.replace(playerHref(title, next.seasonNumber, next.episodeNumber))}
+          onNext={(next) => router.replace(playerHref(title, next.seasonNumber, next.episodeNumber, fromTitle ? 'title' : undefined))}
         />
       ) : (
         <>
@@ -237,10 +257,10 @@ function Playback({ title, entry, episode, close }: {
         <PlayerOptions
           title="Sources and quality"
           close={() => setMenu(null)}
-          filters={sourceFilters(choices)}
+          filters={sourceFilters(choices, canCastSource)}
           options={choices.map((source) => ({
             id: source.id, label: source.title, note: sourceSummary(source),
-            badges: sourceBadges(source, assessStreamQualityWarning(source)?.reason === 'theater_cam'),
+            badges: sourceBadges(source, assessStreamQualityWarning(source)?.reason === 'theater_cam', canCastSource(source)),
             selected: source.id === stream.selected?.id,
             onPress: () => {
               if (source.id !== stream.selected?.id || stream.error) stream.select(source.id);
@@ -273,6 +293,7 @@ function NativePlayback({
   onNext(episode: EpisodeItem): void;
 }) {
   const api = useArrflix();
+  const showDetails = useContext(ShowDetails);
   const { profile } = useSession();
   const { width, height } = useWindowDimensions();
   const landscape = width > height;
@@ -506,6 +527,7 @@ function NativePlayback({
             title={title.title}
             subtitle={episodeLabel}
             close={close}
+            onInfo={showDetails}
             captionOffset={setControlsVisible}
             top={openSources ? <IconButton icon="options-outline" label="Sources and quality" onPress={openSources} /> : <View style={styles.spacer} />}
             tools={tools}

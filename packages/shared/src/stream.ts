@@ -234,27 +234,46 @@ export function hasTheaterCaptureTags(...labels: Array<string | null | undefined
   return false;
 }
 
-/** Assess whether a resolved stream should warn the user before playback begins. */
 const CAST_UNFRIENDLY_VIDEO = /\b(hdr|hdr10|hdr10\+|hdr10plus|dv|dovi|dolby[\s._-]?vision|10[\s._-]?bit|hi10p?|12[\s._-]?bit)\b/i;
 const CAST_UNFRIENDLY_AUDIO = /\b(dts|dts[\s._-]?hd|dts[\s._-]?x|truehd|atmos[\s._-]?truehd|flac|pcm|lpcm|opus)\b/i;
+const CAST_FILE_SUFFIX = /\.(mp4|m4v|mkv|webm|ts|m2ts|avi|mov|wmv|flv|iso|mpg|mpeg)$/i;
+
+type CastSourceFile = Pick<StreamSource, 'title' | 'fileName'>;
+type CastPlayback = { format: PlaybackFormat; fileName?: string | null; url?: string | null };
+
+/** The resolved file and URL take precedence over the release's advertised filename. */
+export function castFileExtension(source: CastSourceFile | null, playback?: CastPlayback): string | undefined {
+  const path = playback?.url?.split(/[?#]/, 1)[0];
+  for (const name of [playback?.fileName, path, source?.fileName, source?.title]) {
+    const extension = name?.trim().match(CAST_FILE_SUFFIX)?.[1];
+    if (extension) return extension.toLowerCase();
+  }
+  return undefined;
+}
 
 /**
- * Whether a TV (Chromecast or AirPlay) can play this release's file as it is: 8-bit SDR H.264 at up to 1080p
- * with AAC or Dolby Digital audio, in an MP4/MKV. Such sources cast at full quality and keep working when the
- * debrid service can't convert the file. Other releases may still cast after conversion, but less reliably.
- * Library (Jellyfin/Emby) titles always qualify: the media server converts them for the TV.
+ * Conservative compatibility badge for common Cast receivers. Unresolved releases need a known
+ * MP4 container. A resolved HLS stream uses its playlist even if the original file is an MKV.
  */
-export function isCastable(source: Pick<StreamSource, 'sourceType' | 'title' | 'fileName' | 'quality' | 'videoCodec' | 'audioCodec'>): boolean {
-  if (source.sourceType === 'library') return true;
+export function isCastable(
+  source: CastSourceFile & Pick<StreamSource, 'sourceType' | 'quality' | 'videoCodec' | 'audioCodec'>,
+  playback?: CastPlayback,
+): boolean {
+  // Jellyfin's HLS profile converts the library copy to H.264/AAC when needed.
+  if (source.sourceType === 'library' && playback?.format !== 'direct') return true;
+  if (playback?.format !== 'hls') {
+    const extension = castFileExtension(source, playback);
+    if (extension !== 'mp4' && extension !== 'm4v') return false;
+  }
   if (source.videoCodec !== 'h264') return false;
   if (source.quality === '2160p') return false;
   if (source.audioCodec === 'dts' || source.audioCodec === 'flac') return false;
   const label = `${source.title} ${source.fileName ?? ''}`;
   if (CAST_UNFRIENDLY_VIDEO.test(label) || CAST_UNFRIENDLY_AUDIO.test(label)) return false;
-  if (/\.(avi|wmv|flv|ts|m2ts|iso)$/i.test(source.fileName ?? '')) return false;
   return true;
 }
 
+/** Assess whether a resolved stream should warn the user before playback begins. */
 export function assessStreamQualityWarning(
   source: Pick<StreamSource, 'title' | 'fileName' | 'quality'>,
 ): StreamQualityWarning | null {

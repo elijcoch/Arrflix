@@ -1,13 +1,14 @@
 import {
-  type LiveChannel, type LiveCheckStatus, type LiveLanguage, type LiveMinQuality, type LiveResolveResponse, type LiveRow,
+  type LiveChannel, type LiveLanguage, type LiveMinQuality, type LiveResolveResponse,
   type LiveStream, type PlaybackPreferences, type Profile,
 } from '@arrflix/shared';
 import {
-  ArrowLeft, ChevronDown, ChevronUp, Loader2, Maximize, Minimize, Pause, Play, Radio, RotateCcw, Search,
+  ArrowLeft, ChevronDown, ChevronUp, Loader2, Maximize, Minimize, Pause, Play, Radio, RotateCcw,
   Settings2, SlidersHorizontal, Tv, Volume2, VolumeX, X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { api, ApiError } from '../lib/api';
+import { LiveGuide } from './LiveGuide';
 
 type LoadState<T> = { status: 'loading' } | { status: 'ready'; data: T } | { status: 'error'; message: string };
 
@@ -15,249 +16,39 @@ function message(error: unknown) {
   return error instanceof ApiError ? error.message : 'Live TV couldn’t load. Try again.';
 }
 
-type Check = { status: LiveCheckStatus; quality: number | null };
-
-/**
- * Checks channels' stream quality in the background (12 per request, 3 requests at a time) so
- * channels below the profile's minimum disappear and the rest get a quality badge. The server
- * keeps results for a day, so this mostly runs on the first visit.
- */
-function useQualityChecks(profileId: string, generation: number) {
-  const [checks, setChecks] = useState<Record<string, Check>>({});
-  const queued = useRef(new Set<string>());
-  const queue = useRef<string[]>([]);
-  const running = useRef(0);
-  const retries = useRef(new Map<string, number>());
-
-  useEffect(() => {
-    queued.current = new Set();
-    queue.current = [];
-    retries.current = new Map();
-    setChecks({});
-  }, [profileId, generation]);
-
-  const pump = useCallback(() => {
-    while (running.current < 3 && queue.current.length) {
-      const batch = queue.current.splice(0, 12);
-      running.current += 1;
-      const startedFor = generation;
-      api.liveCheck(profileId, batch)
-        .then(({ results }) => {
-          if (startedFor !== generation) return;
-          setChecks((current) => ({ ...current, ...results }));
-          // Still unknown (the request's probe budget ran out): ask again after the rest, a few times.
-          for (const id of batch) {
-            const tries = retries.current.get(id) ?? 0;
-            if (results[id]?.status !== 'unknown' || tries >= 3) continue;
-            retries.current.set(id, tries + 1);
-            queue.current.push(id);
-          }
-        })
-        .catch(() => undefined)
-        .finally(() => { running.current -= 1; pump(); });
-    }
-  }, [profileId, generation]);
-
-  const request = useCallback((channels: LiveChannel[]) => {
-    const fresh = channels.filter((channel) => channel.quality == null && !queued.current.has(channel.id));
-    if (!fresh.length) return;
-    for (const channel of fresh) queued.current.add(channel.id);
-    queue.current.push(...fresh.map((channel) => channel.id));
-    pump();
-  }, [pump]);
-
-  /** Channels without the ones found below the minimum, tagged with their quality. */
-  const visible = useCallback((channels: LiveChannel[]) => channels.flatMap((channel) => {
-    const check = checks[channel.id];
-    if (check?.status === 'below') return [];
-    return [check?.quality && !channel.quality ? { ...channel, quality: check.quality } : channel];
-  }), [checks]);
-
-  return { request, visible };
-}
-
-/** Live TV: channels from the server's live TV addons, in rows like the catalog, plus a live player. */
 export function LiveTvPage({ profile, onProfileSaved }: { profile: Profile; onProfileSaved(profile: Profile): void }) {
-  const profileId = profile.id;
   const prefs = profile.preferences;
-  const [home, setHome] = useState<LoadState<{ configured: boolean; rows: LiveRow[]; genres: string[] }>>({ status: 'loading' });
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [attempt, setAttempt] = useState(0);
-  const [query, setQuery] = useState('');
-  const [results, setResults] = useState<LoadState<LiveChannel[]> | null>(null);
-  const [expanded, setExpanded] = useState<{ row: LiveRow; genre: string | null; state: LoadState<LiveRow> } | null>(null);
   const [playing, setPlaying] = useState<{ channel: LiveChannel; list: LiveChannel[] } | null>(null);
-
-  const prefsKey = `${prefs.liveLanguage}|${prefs.liveMinQuality}|${prefs.liveHiddenGenres.join(',')}`;
-  const generation = useMemo(() => hashString(prefsKey) + attempt, [prefsKey, attempt]);
-  const quality = useQualityChecks(profileId, generation);
-
-  useEffect(() => {
-    let active = true;
-    setHome({ status: 'loading' });
-    setExpanded(null);
-    api.liveHome(profileId)
-      .then((data) => { if (active) setHome({ status: 'ready', data }); })
-      .catch((error) => { if (active) setHome({ status: 'error', message: message(error) }); });
-    return () => { active = false; };
-  }, [profileId, generation]);
-
-  // Check quality of every channel on screen that hasn't been checked yet.
-  useEffect(() => {
-    const channels = [
-      ...(home.status === 'ready' ? home.data.rows.flatMap((row) => row.channels) : []),
-      ...(results?.status === 'ready' ? results.data : []),
-      ...(expanded?.state.status === 'ready' ? expanded.state.data.channels : []),
-    ];
-    if (channels.length) quality.request(channels);
-  }, [home, results, expanded, quality]);
-
-  const hidden = new Set(prefs.liveHiddenGenres.map((genre) => genre.toLowerCase()));
-
-  useEffect(() => {
-    const q = query.trim();
-    if (q.length < 2) {
-      setResults(null);
-      return;
-    }
-    let active = true;
-    setResults({ status: 'loading' });
-    const timer = window.setTimeout(() => {
-      api.liveSearch(profileId, q)
-        .then(({ channels }) => { if (active) setResults({ status: 'ready', data: channels }); })
-        .catch((error) => { if (active) setResults({ status: 'error', message: message(error) }); });
-    }, 350);
-    return () => { active = false; window.clearTimeout(timer); };
-  }, [profileId, query, generation]);
-
-  const openRow = useCallback((row: LiveRow, genre: string | null = null) => {
-    setExpanded({ row, genre, state: { status: 'loading' } });
-    api.liveCatalog(profileId, row.id, genre ?? undefined)
-      .then(({ row: full }) => setExpanded((current) => (current?.row.id === row.id && current.genre === genre ? { ...current, state: { status: 'ready', data: full } } : current)))
-      .catch((error) => setExpanded((current) => (current?.row.id === row.id ? { ...current, state: { status: 'error', message: message(error) } } : current)));
-  }, [profileId]);
-
-  const play = (channel: LiveChannel, list: LiveChannel[]) => setPlaying({ channel, list: list.length ? list : [channel] });
+  const guideKey = JSON.stringify([profile.id, prefs.liveLanguage, prefs.liveMinQuality, prefs.liveHiddenGenres]);
 
   return (
-    <main id="main-content" tabIndex={-1} className="catalog-container page-top pb-16">
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
+    <main id="main-content" tabIndex={-1} className="catalog-container page-top flex h-[calc(100dvh-var(--safe-top))] min-h-[22rem] flex-col pb-[calc(4rem+var(--safe-bottom))] md:pb-4">
+      <div className="mb-4 flex shrink-0 items-center justify-between gap-4">
         <h1 className="flex items-center gap-3 text-2xl font-bold text-white">
           <Radio className="h-6 w-6 text-[#E50914]" aria-hidden="true" /> Live TV
         </h1>
-        {home.status === 'ready' && home.data.configured ? (
-          <div className="flex w-full max-w-md items-center gap-2">
-          <label className="relative min-w-0 flex-1">
-            <span className="sr-only">Search channels</span>
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#B3B3B3]" aria-hidden="true" />
-            <input
-              type="search"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search channels"
-              className="min-h-11 w-full rounded border border-white/15 bg-black/40 pl-9 pr-3 text-sm text-white placeholder:text-[#8C8C8C] focus:border-white focus:outline-none"
-            />
-          </label>
-          <button
-            type="button"
-            onClick={() => setSettingsOpen(true)}
-            aria-label="Live TV settings"
-            title="Live TV settings"
-            className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded border border-white/15 px-3 text-sm font-semibold text-[#E5E5E5] hover:border-white/50 hover:text-white"
-          >
-            <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
-            <span className="hidden sm:inline">{prefs.liveMinQuality === 'any' ? 'Any quality' : `${prefs.liveMinQuality}+`}</span>
-          </button>
-          </div>
-        ) : null}
+        <button
+          type="button"
+          onClick={() => setSettingsOpen(true)}
+          aria-label="Live TV settings"
+          title="Live TV settings"
+          className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded border border-white/15 px-3 text-sm font-semibold text-[#E5E5E5] hover:border-white/50 hover:text-white"
+        >
+          <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+          <span className="hidden sm:inline">{prefs.liveMinQuality === 'any' ? 'Any quality' : `${prefs.liveMinQuality}+`}</span>
+        </button>
       </div>
 
-      {home.status === 'loading' ? (
-        <p role="status" className="flex items-center gap-2 text-sm text-[#B3B3B3]"><Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> Loading channels…</p>
-      ) : home.status === 'error' ? (
-        <Notice text={home.message} action={{ label: 'Try again', onClick: () => setAttempt((value) => value + 1) }} />
-      ) : !home.data.configured ? (
-        <Notice text="No live TV sources yet. An admin can add a live TV addon (any Stremio addon with TV channels) under Admin → Live TV." />
-      ) : results ? (
-        <section aria-label="Channel search results">
-          {results.status === 'loading' ? <p role="status" className="text-sm text-[#B3B3B3]">Searching…</p>
-            : results.status === 'error' ? <Notice text={results.message} />
-              : results.data.length === 0 ? <Notice text={`No channels match “${query.trim()}”.`} />
-                : <ChannelGrid channels={quality.visible(results.data)} onPlay={(channel) => play(channel, quality.visible(results.data))} />}
-        </section>
-      ) : expanded ? (
-        <section aria-labelledby="live-row-heading">
-          <div className="mb-4 flex flex-wrap items-center gap-3">
-            <button type="button" onClick={() => setExpanded(null)} className="inline-flex min-h-11 items-center gap-2 rounded px-2 text-sm font-semibold text-[#E5E5E5] hover:bg-white/10">
-              <ArrowLeft className="h-4 w-4" aria-hidden="true" /> All channels
-            </button>
-            <h2 id="live-row-heading" className="text-xl font-bold text-white">{expanded.row.title}</h2>
-          </div>
-          {expanded.row.genres.length > 0 ? (
-            <div className="mb-4 flex flex-wrap gap-2" role="group" aria-label="Filter by category">
-              {[null, ...expanded.row.genres.filter((genre) => !hidden.has(genre.toLowerCase()))].map((genre) => (
-                <button
-                  key={genre ?? 'all'}
-                  type="button"
-                  aria-pressed={expanded.genre === genre}
-                  onClick={() => openRow(expanded.row, genre)}
-                  className={`min-h-9 rounded-full border px-3 text-xs font-semibold ${expanded.genre === genre ? 'border-white bg-white text-black' : 'border-white/20 text-[#E5E5E5] hover:border-white/50'}`}
-                >
-                  {genre ?? 'All'}
-                </button>
-              ))}
-            </div>
-          ) : null}
-          {expanded.state.status === 'loading' ? <p role="status" className="text-sm text-[#B3B3B3]">Loading channels…</p>
-            : expanded.state.status === 'error' ? <Notice text={expanded.state.message} />
-              : <ChannelGrid channels={quality.visible(expanded.state.data.channels)} onPlay={(channel) => play(channel, expanded.state.status === 'ready' ? quality.visible(expanded.state.data.channels) : [])} />}
-        </section>
-      ) : home.data.rows.length === 0 ? (
-        <Notice
-          text={prefs.liveMinQuality !== 'any' || prefs.liveLanguage !== 'all'
-            ? 'No channels match your Live TV settings right now. Try a lower minimum quality or more languages.'
-            : 'Your live TV sources didn’t return any channels right now.'}
-          action={{ label: 'Live TV settings', onClick: () => setSettingsOpen(true) }}
-        />
-      ) : (
-        <div className="space-y-8">
-          {home.data.rows.map((row) => ({ row, channels: quality.visible(row.channels) })).filter(({ channels }) => channels.length > 0).map(({ row, channels }) => (
-            <section key={`${row.id}:${row.genre ?? ''}`} aria-labelledby={`live-${row.id}-${row.genre ?? ''}`}>
-              <div className="mb-3 flex items-end justify-between gap-4">
-                <h2 id={`live-${row.id}-${row.genre ?? ''}`} className="text-lg font-bold text-white">
-                  {row.title}
-                  {row.title !== row.addonName ? <span className="ml-2 text-xs font-normal text-[#8C8C8C]">{row.addonName}</span> : null}
-                </h2>
-                {row.total > row.channels.length || row.genres.length ? (
-                  <button type="button" onClick={() => openRow(row, row.genre ?? null)} className="min-h-9 shrink-0 rounded px-2 text-sm font-semibold text-[#B3B3B3] hover:bg-white/10 hover:text-white">
-                    View all{row.total > row.channels.length ? ` ${row.total}` : ''}
-                  </button>
-                ) : null}
-              </div>
-              <div className="no-scrollbar -mx-1 flex snap-x gap-3 overflow-x-auto px-1 pb-2">
-                {channels.map((channel) => (
-                  <div key={channel.id} className="w-44 shrink-0 snap-start sm:w-52">
-                    <ChannelCard channel={channel} onPlay={() => play(channel, channels)} />
-                  </div>
-                ))}
-              </div>
-            </section>
-          ))}
-        </div>
-      )}
+      <LiveGuide key={guideKey} profileId={profile.id} onPlay={(channel, list) => setPlaying({ channel, list })} />
 
       {settingsOpen ? (
-        <LiveSettingsDialog
-          profile={profile}
-          genres={home.status === 'ready' ? home.data.genres : []}
-          onClose={() => setSettingsOpen(false)}
-          onSaved={onProfileSaved}
-        />
+        <LiveSettingsDialog profile={profile} onClose={() => setSettingsOpen(false)} onSaved={onProfileSaved} />
       ) : null}
 
       {playing ? (
         <LivePlayer
-          profileId={profileId}
+          profileId={profile.id}
           channel={playing.channel}
           list={playing.list}
           onChannel={(channel) => setPlaying((current) => (current ? { ...current, channel } : current))}
@@ -266,12 +57,6 @@ export function LiveTvPage({ profile, onProfileSaved }: { profile: Profile; onPr
       ) : null}
     </main>
   );
-}
-
-function hashString(value: string): number {
-  let hash = 0;
-  for (let i = 0; i < value.length; i += 1) hash = (hash * 31 + value.charCodeAt(i)) | 0;
-  return hash * 1000;
 }
 
 const LANGUAGE_OPTIONS: Array<{ value: LiveLanguage; label: string }> = [
@@ -284,10 +69,11 @@ const QUALITY_OPTIONS: Array<{ value: LiveMinQuality; label: string; hint: strin
 ];
 
 /** Per-profile Live TV settings: channel language, minimum quality, and which categories to show. */
-function LiveSettingsDialog({ profile, genres, onClose, onSaved }: {
-  profile: Profile; genres: string[]; onClose(): void; onSaved(profile: Profile): void;
+function LiveSettingsDialog({ profile, onClose, onSaved }: {
+  profile: Profile; onClose(): void; onSaved(profile: Profile): void;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const [genres, setGenres] = useState<string[]>([]);
   const [draft, setDraft] = useState<Pick<PlaybackPreferences, 'liveLanguage' | 'liveMinQuality' | 'liveHiddenGenres'>>({
     liveLanguage: profile.preferences.liveLanguage,
     liveMinQuality: profile.preferences.liveMinQuality,
@@ -299,6 +85,13 @@ function LiveSettingsDialog({ profile, genres, onClose, onSaved }: {
     const dialog = dialogRef.current;
     if (dialog && !dialog.open) dialog.showModal();
   }, []);
+  useEffect(() => {
+    const controller = new AbortController();
+    void api.liveHome(profile.id, controller.signal)
+      .then(({ genres }) => { if (!controller.signal.aborted) setGenres(genres); })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [profile.id]);
   const hidden = new Set(draft.liveHiddenGenres.map((genre) => genre.toLowerCase()));
   const toggleGenre = (genre: string) => setDraft((current) => ({
     ...current,
@@ -353,7 +146,7 @@ function LiveSettingsDialog({ profile, genres, onClose, onSaved }: {
               </button>
             ))}
           </div>
-          <p className="mt-2 text-xs text-[#8C8C8C]">{QUALITY_OPTIONS.find((option) => option.value === draft.liveMinQuality)?.hint}. Channels without a stream this good are hidden, and lower-quality versions of a stream are skipped.</p>
+          <p className="mt-2 text-xs text-[#8C8C8C]">{QUALITY_OPTIONS.find((option) => option.value === draft.liveMinQuality)?.hint}. The guide shows channels with an available stream that meets your minimum.</p>
         </fieldset>
         {genres.length > 0 ? (
           <fieldset>
@@ -380,54 +173,6 @@ function LiveSettingsDialog({ profile, genres, onClose, onSaved }: {
   );
 }
 
-function Notice({ text, action }: { text: string; action?: { label: string; onClick(): void } }) {
-  return (
-    <div className="rounded-lg bg-[#181818] p-5 text-sm text-[#B3B3B3]">
-      <p>{text}</p>
-      {action ? (
-        <button type="button" onClick={action.onClick} className="mt-3 min-h-11 rounded bg-white px-4 font-semibold text-black hover:bg-white/85">{action.label}</button>
-      ) : null}
-    </div>
-  );
-}
-
-function ChannelGrid({ channels, onPlay }: { channels: LiveChannel[]; onPlay(channel: LiveChannel): void }) {
-  return (
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
-      {channels.map((channel) => <ChannelCard key={channel.id} channel={channel} onPlay={() => onPlay(channel)} />)}
-    </div>
-  );
-}
-
-function ChannelCard({ channel, onPlay }: { channel: LiveChannel; onPlay(): void }) {
-  const [failed, setFailed] = useState(false);
-  const image = channel.logo ?? channel.poster;
-  return (
-    <button
-      type="button"
-      onClick={onPlay}
-      aria-label={`Watch ${channel.name} live`}
-      className="group block w-full text-left focus-visible:outline-none"
-    >
-      <span className="relative flex aspect-video w-full items-center justify-center overflow-hidden rounded bg-gradient-to-br from-[#2a2a2a] to-[#111] ring-white transition group-hover:brightness-125 group-focus-visible:ring-2">
-        {image && !failed ? (
-          <img src={image} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} className={`h-full w-full ${channel.logo ? 'object-contain p-4' : 'object-cover'}`} />
-        ) : (
-          <Tv className="h-8 w-8 text-white/40" aria-hidden="true" />
-        )}
-        <span className="absolute left-2 top-2 rounded bg-[#E50914] px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-white">LIVE</span>
-        {channel.quality ? (
-          <span className="absolute right-2 top-2 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-white ring-1 ring-white/25">
-            {channel.quality >= 2160 ? '4K' : `${channel.quality}p`}
-          </span>
-        ) : null}
-      </span>
-      <span className="mt-1.5 block truncate text-sm font-semibold text-[#E5E5E5]">{channel.name}</span>
-      {channel.genres.length ? <span className="block truncate text-xs text-[#8C8C8C]">{channel.genres.join(' · ')}</span> : null}
-    </button>
-  );
-}
-
 type Engine = { destroy(): void };
 
 /** Whether this browser can decode a stream's video codec (unknown codecs are assumed fine). */
@@ -447,14 +192,18 @@ function playableFirst(streams: LiveStream[]): LiveStream[] {
 }
 
 /** Attach a live stream to the video element: hls.js, mpegts.js or the browser itself. */
-async function attachStream(video: HTMLVideoElement, stream: LiveStream, onFatal: () => void): Promise<Engine> {
-  const url = new URL(stream.relayUrl, window.location.origin).toString();
+async function attachStream(video: HTMLVideoElement, stream: LiveStream, signal: AbortSignal, onFatal: () => void): Promise<Engine> {
+  const target = new URL(stream.relayUrl, window.location.origin);
+  if (target.origin !== window.location.origin || !target.pathname.startsWith('/api/live/relay/')) throw new Error('Invalid live stream link.');
+  const url = target.toString();
   if (stream.format === 'hls') {
-    if (video.canPlayType('application/vnd.apple.mpegurl') && !/Android|Chrome/i.test(navigator.userAgent)) {
+    if (video.canPlayType('application/vnd.apple.mpegurl')) {
       video.src = url;
       return { destroy: () => { video.removeAttribute('src'); video.load(); } };
     }
     const { default: Hls } = await import('hls.js');
+    signal.throwIfAborted();
+    if (!Hls.isSupported()) throw new Error('This browser can’t play HLS.');
     const hls = new Hls({ liveSyncDurationCount: 3, maxBufferLength: 30, enableWorker: true });
     let recoveries = 0;
     hls.on(Hls.Events.ERROR, (_event, data) => {
@@ -477,6 +226,7 @@ async function attachStream(video: HTMLVideoElement, stream: LiveStream, onFatal
   }
   if (stream.format === 'mpegts') {
     const { default: mpegts } = await import('mpegts.js');
+    signal.throwIfAborted();
     if (!mpegts.getFeatureList().mseLivePlayback) throw new Error('This browser can’t play this channel’s stream format.');
     const player = mpegts.createPlayer({ type: 'mpegts', isLive: true, url }, {
       enableWorker: true, liveBufferLatencyChasing: true, lazyLoad: false,
@@ -500,8 +250,8 @@ function LivePlayer({ profileId, channel, list, onChannel, onClose }: {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [resolved, setResolved] = useState<LoadState<LiveResolveResponse>>({ status: 'loading' });
-  const [streamIndex, setStreamIndex] = useState(0);
-  const [failedStreams, setFailedStreams] = useState<Set<number>>(new Set());
+  const [selection, setSelection] = useState({ index: 0, revision: 0, failed: new Set<number>() });
+  const { index: streamIndex, revision, failed: failedStreams } = selection;
   const [buffering, setBuffering] = useState(true);
   const [paused, setPaused] = useState(false);
   const [muted, setMuted] = useState(false);
@@ -512,70 +262,82 @@ function LivePlayer({ profileId, channel, list, onChannel, onClose }: {
   const [attempt, setAttempt] = useState(0);
   const hideTimer = useRef<number | null>(null);
   const index = useMemo(() => list.findIndex((entry) => entry.id === channel.id), [channel.id, list]);
-  const failedRef = useRef(failedStreams);
-  failedRef.current = failedStreams;
-
   useEffect(() => {
-    let active = true;
+    const controller = new AbortController();
     setResolved({ status: 'loading' });
-    setStreamIndex(0);
-    setFailedStreams(new Set());
-    api.liveResolve(profileId, channel.id)
-      .then((data) => { if (active) setResolved({ status: 'ready', data }); })
-      .catch((error) => { if (active) setResolved({ status: 'error', message: message(error) }); });
-    return () => { active = false; };
+    setSelection((current) => ({ index: 0, revision: current.revision + 1, failed: new Set() }));
+    api.liveResolve(profileId, channel.id, controller.signal)
+      .then((data) => { if (!controller.signal.aborted) setResolved({ status: 'ready', data }); })
+      .catch((error) => { if (!controller.signal.aborted) setResolved({ status: 'error', message: message(error) }); });
+    return () => controller.abort();
   }, [channel.id, profileId, attempt]);
 
-  const streams = useMemo(() => (resolved.status === 'ready' ? playableFirst(resolved.data.streams) : []), [resolved]);
+  const streams = useMemo(() => (resolved.status === 'ready' && resolved.data.channel.id === channel.id ? playableFirst(resolved.data.streams) : []), [channel.id, resolved]);
   const stream = streams[streamIndex];
-  const allFailed = streams.length > 0 && failedStreams.size >= streams.length;
+  const allFailed = resolved.status === 'ready' && resolved.data.channel.id === channel.id && !stream;
 
-  // When a stream fails, move to the next one the channel offers.
-  const failStream = useCallback((failedIndex: number) => {
-    setFailedStreams((current) => new Set(current).add(failedIndex));
-    setStreamIndex((current) => (current === failedIndex && failedIndex + 1 < streams.length ? failedIndex + 1 : current));
-  }, [streams.length]);
+  const failStream = useCallback(() => {
+    setSelection((current) => {
+      if (current.revision !== revision) return current;
+      const failed = new Set(current.failed).add(current.index);
+      const next = streams.findIndex((_, candidate) => !failed.has(candidate));
+      return { index: next, revision: current.revision + 1, failed };
+    });
+  }, [revision, streams]);
 
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || !stream || failedRef.current.has(streamIndex)) return;
+    if (!video || !stream) return;
+    const controller = new AbortController();
+    const { signal } = controller;
     let engine: Engine | null = null;
-    let cancelled = false;
+    let autoplayBlocked = false;
+    let hasPlayed = false;
     setBuffering(true);
-    const current = streamIndex;
-    attachStream(video, stream, () => { if (!cancelled) failStream(current); })
+    const onError = () => { if (!signal.aborted) failStream(); };
+    const onPlaying = () => { hasPlayed = true; autoplayBlocked = false; };
+    attachStream(video, stream, signal, onError)
       .then((attached) => {
-        if (cancelled) attached.destroy();
+        if (signal.aborted) attached.destroy();
         else {
           engine = attached;
-          void video.play().catch(() => setPaused(true));
+          void video.play().catch((failure: unknown) => {
+            if (signal.aborted) return;
+            if (failure instanceof DOMException && failure.name === 'NotAllowedError') {
+              autoplayBlocked = true;
+              setPaused(true);
+              setBuffering(false);
+            } else if (!(failure instanceof DOMException && failure.name === 'AbortError')) onError();
+          });
         }
       })
-      .catch(() => { if (!cancelled) failStream(current); });
-    const onError = () => { if (!cancelled) failStream(current); };
+      .catch(onError);
     video.addEventListener('error', onError);
+    video.addEventListener('ended', onError);
+    video.addEventListener('playing', onPlaying);
     // Some streams load but never start (an undecodable codec, a stuck ad break): if the picture
     // hasn't moved for 20 seconds while it should be playing, try the channel's next stream.
     let lastTime = -1;
     let lastProgress = Date.now();
     const watchdog = window.setInterval(() => {
-      if (cancelled) return;
-      if (video.currentTime > lastTime + 0.1) {
+      if (signal.aborted) return;
+      if (Math.abs(video.currentTime - lastTime) > 0.1) {
         lastTime = video.currentTime;
         lastProgress = Date.now();
         return;
       }
-      const userPaused = video.paused && video.readyState >= 2;
-      if (userPaused) { lastProgress = Date.now(); return; }
-      if (Date.now() - lastProgress > 20000) failStream(current);
+      if (autoplayBlocked || (hasPlayed && video.paused && video.readyState >= 2)) { lastProgress = Date.now(); return; }
+      if (Date.now() - lastProgress > 20000) onError();
     }, 2500);
     return () => {
-      cancelled = true;
+      controller.abort();
       window.clearInterval(watchdog);
       video.removeEventListener('error', onError);
+      video.removeEventListener('ended', onError);
+      video.removeEventListener('playing', onPlaying);
       engine?.destroy();
     };
-  }, [stream, streamIndex, failStream]);
+  }, [stream, failStream]);
 
   const showControls = useCallback(() => {
     setControlsVisible(true);
@@ -615,6 +377,7 @@ function LivePlayer({ profileId, channel, list, onChannel, onClose }: {
       if (panel) setPanel(null);
       else if (!document.fullscreenElement) onClose();
     } else if (event.key === ' ' || event.key === 'k') {
+      if (event.key === ' ' && event.target instanceof HTMLElement && event.target.closest('button, input')) return;
       event.preventDefault();
       togglePlay();
     } else if (event.key === 'm') setMuted((value) => !value);
@@ -752,8 +515,12 @@ function LivePlayer({ profileId, channel, list, onChannel, onClose }: {
                 type="button"
                 aria-pressed={entryIndex === streamIndex}
                 onClick={() => {
-                  setFailedStreams((current) => { const next = new Set(current); next.delete(entryIndex); return next; });
-                  setStreamIndex(entryIndex);
+                  setSelection((current) => {
+                    if (current.index === entryIndex) return current;
+                    const failed = new Set(current.failed);
+                    failed.delete(entryIndex);
+                    return { index: entryIndex, revision: current.revision + 1, failed };
+                  });
                   setPanel(null);
                 }}
                 className={`flex min-h-11 w-full flex-col items-start justify-center rounded px-2 text-left text-sm ${entryIndex === streamIndex ? 'bg-[#E50914]/20' : 'hover:bg-white/10'}`}

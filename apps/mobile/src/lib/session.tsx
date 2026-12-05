@@ -9,6 +9,7 @@ const keychainOptions = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEV
 type AccessCookies = {
   readAuthorizationCookie(host: string): Promise<string | null>;
   installManifestCookie(host: string, name: string, token: string): Promise<boolean>;
+  installLiveCookie?(host: string, name: string, token: string): Promise<boolean>;
   clearCookies(host: string): Promise<void>;
 };
 /** Native cookie helpers (iOS and Android); a no-op stand-in where the module isn't built in. */
@@ -43,7 +44,7 @@ const Session = createContext<{
   setProfile(profile: Profile | null, unlockToken?: string | null): void;
   /** Refresh the active profile's details (e.g. after saving preferences), keeping it unlocked. */
   updateProfile(profile: Profile): void;
-  prepareManifest(): Promise<boolean>;
+  prepareManifest(scope?: 'vod' | 'live'): Promise<boolean>;
 } | null>(null);
 
 export function SessionProvider({ children }: { children: ReactNode }) {
@@ -116,10 +117,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setActive((current) => (current && current.profile.id === profile.id ? { profile, unlockToken: current.unlockToken } : current));
   }, []);
 
-  const prepareManifest = useCallback(() => {
+  const prepareManifest = useCallback((scope: 'vod' | 'live' = 'vod') => {
     if (!login || currentLogin.current !== login) return Promise.resolve(false);
     const cookieName = login.kind === 'access' ? 'CF_Authorization' : 'arrflix_session';
-    return accessCookies.installManifestCookie(new URL(login.server).host, cookieName, login.token);
+    const host = new URL(login.server).host;
+    if (scope === 'live') return accessCookies.installLiveCookie?.(host, cookieName, login.token) ?? Promise.resolve(false);
+    return accessCookies.installManifestCookie(host, cookieName, login.token);
   }, [login]);
 
   return (

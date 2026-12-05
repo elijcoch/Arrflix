@@ -410,6 +410,7 @@ describe('Media Availability, Anime Pipeline & Edge Cache Compliance', () => {
     const hashUncachedSeeded = '3333333333333333333333333333333333333333';
     const hashDead = '4444444444444444444444444444444444444444';
     const usenetHash = '5555555555555555555555555555555555555555';
+    const torrentioSignals = new Map<string, (AbortSignal | null | undefined)[]>();
 
     const merged = deduplicateCandidates([
       {
@@ -437,7 +438,7 @@ describe('Media Availability, Anime Pipeline & Edge Cache Compliance', () => {
     expect(merged[0]?.provider).toBe('torbox_search');
     expect(merged[0]?.seeders).toBe(310);
 
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
 
       if (url === 'https://graphql.anilist.co') {
@@ -481,6 +482,9 @@ describe('Media Availability, Anime Pipeline & Edge Cache Compliance', () => {
         });
       }
       if (url.startsWith('https://torrentio.strem.fun/')) {
+        const signals = torrentioSignals.get(url) ?? [];
+        signals.push(init?.signal);
+        torrentioSignals.set(url, signals);
         return new Response('Rate limited', { status: 429 });
       }
       if (url.startsWith('https://comet.elfhosted.com/')) {
@@ -557,6 +561,12 @@ describe('Media Availability, Anime Pipeline & Edge Cache Compliance', () => {
         isAnime: true,
       });
 
+      expect(torrentioSignals.size).toBeGreaterThan(0);
+      for (const signals of torrentioSignals.values()) {
+        expect(signals).toHaveLength(2);
+        expect(signals[0]).toBeInstanceOf(AbortSignal);
+        expect(signals[1]).toBe(signals[0]);
+      }
       expect(results.length).toBe(4);
       // The viewer's language comes first (English via dual audio), cached before uncached within it;
       // the Japanese-only SubsPlease release follows even though it is cached.

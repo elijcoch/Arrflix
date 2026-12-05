@@ -1,6 +1,6 @@
 import {
   liveMinHeight,
-  type LiveAddon, type LiveChannel, type LiveCheckStatus, type LiveRow, type LiveStream, type LiveStreamFormat,
+  type LiveAddon, type LiveChannel, type LiveCheckStatus, type LiveProgramme, type LiveRow, type LiveStream, type LiveStreamFormat,
   type PlaybackPreferences,
 } from '@arrflix/shared';
 import type { AppBindings } from '../types';
@@ -23,15 +23,17 @@ const CATALOG_TTL_SECONDS = 15 * 60;
 const HOME_ROW_LIMIT = 60;
 const MAX_ROWS = 12;
 const RELAY_TOKEN_TTL_SECONDS = 6 * 60 * 60;
-const RELAY_SECRET_KEY = 'live:relay-secret:v1';
-const STREAM_LIST_TTL_SECONDS = 30 * 60;
+const STREAM_LIST_TTL_SECONDS = 2 * 60;
 const PROBE_TIMEOUT_MS = 4000;
 const PROBE_MAX_BYTES = 128 * 1024;
+const PLAYLIST_MAX_BYTES = 1024 * 1024;
 const QUALITY_TTL_SECONDS = 24 * 60 * 60;
-const DEAD_TTL_SECONDS = 2 * 60 * 60;
+const UNMEASURED_TTL_SECONDS = 10 * 60;
+const DEAD_TTL_SECONDS = 2 * 60;
 const RESOLVE_PROBE_BUDGET = 30;
 const CHECK_PROBE_BUDGET = 36;
 const MAX_STREAMS = 40;
+const USA_TV_NEXT_ID = 'community.usa-tv-next';
 const BROWSER_UA = 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36';
 const encoder = new TextEncoder();
 
@@ -50,6 +52,7 @@ interface AddonManifest {
   types?: string[];
   resources?: Array<string | { name: string; types?: string[] }>;
   catalogs?: ManifestCatalog[];
+  behaviorHints?: { epgProvider?: boolean };
 }
 
 interface MetaPreview {
@@ -62,6 +65,7 @@ interface MetaPreview {
   genres?: string[];
   genre?: string[];
   description?: string;
+  videos?: Array<{ id?: string; title?: string; overview?: string; startTime?: string; endTime?: string }>;
 }
 
 interface AddonStream {
@@ -88,18 +92,26 @@ export class LiveError extends Error {
   }
 }
 
-/** `https://host/path/manifest.json` → `https://host/path`. */
-export function addonBase(manifestUrl: string): string {
-  return manifestUrl.trim().replace(/\/manifest\.json(?:\?.*)?$/i, '').replace(/\/+$/, '');
+export function liveHttpUrl(input: string, base?: string): URL {
+  const url = new URL(input, base);
+  if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.username || url.password) {
+    throw new LiveError('Only HTTP and HTTPS live TV URLs are supported.', 400);
+  }
+  url.hash = '';
+  return url;
+}
+
+function addonUrl(manifestUrl: string, resource: string): string {
+  const url = liveHttpUrl(manifestUrl);
+  const base = url.pathname.replace(/\/+$/, '').replace(/\/manifest\.json$/i, '');
+  url.pathname = `${base}/${resource}`;
+  return url.toString();
 }
 
 export function normalizeManifestUrl(input: string): string | null {
   const trimmed = input.trim().replace(/^stremio:\/\//i, 'https://');
   try {
-    const url = new URL(trimmed);
-    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
-    const base = addonBase(url.toString());
-    return `${base}/manifest.json`;
+    return addonUrl(trimmed, 'manifest.json');
   } catch {
     return null;
   }
@@ -135,10 +147,13 @@ async function fetchJson<T>(url: string): Promise<T> {
 }
 
 export async function fetchManifest(manifestUrl: string, ctx?: ExecutionContext): Promise<AddonManifest> {
-  const key = `live:manifest:v1:${manifestUrl}`;
+  const key = `live:manifest:v2:${await urlHash(manifestUrl)}`;
   const cached = await getEdgeCache<AddonManifest>(key);
   if (cached) return cached;
   const manifest = await fetchJson<AddonManifest>(manifestUrl);
+  if (!manifest || !Array.isArray(manifest.catalogs) || !Array.isArray(manifest.resources)) {
+    throw new LiveError('The source did not return a valid addon manifest.');
+  }
   await setEdgeCache(key, manifest, MANIFEST_TTL_SECONDS, ctx);
   return manifest;
 }
@@ -173,11 +188,12 @@ export function isLiveManifest(manifest: AddonManifest): boolean {
 }
 
 function imageUrl(value?: string): string | null {
-  return value && /^https?:\/\//i.test(value) ? value : null;
+  return typeof value === 'string' && /^https?:\/\//i.test(value) ? value : null;
 }
 
 function toChannel(addonId: string, meta: MetaPreview): LiveChannel | null {
-  if (!meta.id || !meta.name) return null;
+  if (!meta || typeof meta.id !== 'string' || !meta.id.trim() || meta.id.length > 450 || typeof meta.name !== 'string' || !meta.name.trim()) return null;
+  const genres = meta.genres ?? meta.genre;
   return {
     id: `${addonId}:${meta.id}`,
     addonId,
@@ -185,27 +201,29 @@ function toChannel(addonId: string, meta: MetaPreview): LiveChannel | null {
     logo: imageUrl(meta.logo),
     poster: imageUrl(meta.poster),
     background: imageUrl(meta.background),
-    genres: (meta.genres ?? meta.genre ?? []).filter((genre) => typeof genre === 'string').slice(0, 6),
-    description: meta.description?.trim() || null,
+    genres: Array.isArray(genres) ? genres.filter((genre) => typeof genre === 'string').slice(0, 6) : [],
+    description: typeof meta.description === 'string' ? meta.description.trim() || null : null,
   };
 }
 
-function catalogUrl(base: string, catalogId: string, extra?: { genre?: string; search?: string; skip?: number }) {
+function catalogUrl(manifestUrl: string, catalogId: string, extra?: { genre?: string; search?: string; date?: string; skip?: number }) {
   const parts: string[] = [];
   if (extra?.genre) parts.push(`genre=${encodeURIComponent(extra.genre)}`);
   if (extra?.search) parts.push(`search=${encodeURIComponent(extra.search)}`);
+  if (extra?.date) parts.push(`date=${encodeURIComponent(extra.date)}`);
   if (extra?.skip) parts.push(`skip=${extra.skip}`);
-  return `${base}/catalog/tv/${encodeURIComponent(catalogId)}${parts.length ? `/${parts.join('&')}` : ''}.json`;
+  return addonUrl(manifestUrl, `catalog/tv/${encodeURIComponent(catalogId)}${parts.length ? `/${parts.join('&')}` : ''}.json`);
 }
 
-async function fetchCatalog(addon: LiveAddon, catalogId: string, extra: { genre?: string; search?: string } | undefined, ctx?: ExecutionContext): Promise<LiveChannel[]> {
-  const url = catalogUrl(addonBase(addon.manifestUrl), catalogId, extra);
-  const key = `live:catalog:v1:${url}`;
+async function fetchCatalog(addon: LiveAddon, catalogId: string, extra: { genre?: string; search?: string; skip?: number } | undefined, ctx?: ExecutionContext): Promise<LiveChannel[]> {
+  const url = catalogUrl(addon.manifestUrl, catalogId, extra);
+  const key = `live:catalog:v2:${addon.id}:${await urlHash(url)}`;
   const cached = await getEdgeCache<LiveChannel[]>(key);
   if (cached) return cached;
   const payload = await fetchJson<{ metas?: MetaPreview[] }>(url);
+  if (!Array.isArray(payload?.metas)) throw new LiveError('The addon did not return a valid channel catalog.');
   const seen = new Set<string>();
-  const channels = (payload.metas ?? []).flatMap((meta) => {
+  const channels = payload.metas.flatMap((meta) => {
     const channel = toChannel(addon.id, meta);
     if (!channel || seen.has(channel.id)) return [];
     seen.add(channel.id);
@@ -213,6 +231,77 @@ async function fetchCatalog(addon: LiveAddon, catalogId: string, extra: { genre?
   });
   await setEdgeCache(key, channels, extra?.search ? 5 * 60 : CATALOG_TTL_SECONDS, ctx);
   return channels;
+}
+
+async function fetchLineup(addon: LiveAddon, catalog: ManifestCatalog, ctx?: ExecutionContext): Promise<LiveChannel[]> {
+  const first = await fetchCatalog(addon, catalog.id, undefined, ctx);
+  if (!first.length || !supportsExtra(catalog, 'skip')) return first;
+  const result = new Map(first.map((channel) => [channel.id, channel]));
+  for (let page = 1, skip = first.length; page < 5; page++) {
+    const channels = await fetchCatalog(addon, catalog.id, { skip }, ctx);
+    const previousSize = result.size;
+    for (const channel of channels) result.set(channel.id, channel);
+    if (result.size === previousSize) break;
+    skip += channels.length;
+  }
+  return [...result.values()];
+}
+
+export async function liveGuideLineup(env: AppBindings, prefs?: PlaybackPreferences, ctx?: ExecutionContext) {
+  const addons = await listLiveAddons(env);
+  const manifests = await Promise.all(addons.map(async (addon) => {
+    const manifest = await fetchManifest(addon.manifestUrl, ctx).catch(() => null);
+    return { addon, manifest, catalogs: manifest ? tvCatalogs(manifest) : [] };
+  }));
+  if (addons.length && manifests.every(({ manifest }) => !manifest)) throw new LiveError('Live TV sources are unavailable right now.');
+  const usaTv = manifests.filter(({ manifest }) => manifest?.id === USA_TV_NEXT_ID);
+  const wanted = usaTv.flatMap(({ addon, catalogs }) => catalogs.filter(listable).map((catalog) => ({ addon, catalog }))).slice(0, MAX_ROWS);
+  const lists = await Promise.all(wanted.map(({ addon, catalog }) => fetchLineup(addon, catalog, ctx).catch(() => null)));
+  if (lists.length && lists.every((list) => !list)) throw new LiveError('Live TV channel catalogs are unavailable right now.');
+  const unique = new Map<string, LiveChannel>();
+  for (const list of lists) for (const channel of list ?? []) unique.set(channel.id, channel);
+  const sources = usaTv.flatMap(({ addon, manifest, catalogs }) => manifest?.behaviorHints?.epgProvider
+    ? catalogs.filter((catalog) => supportsExtra(catalog, 'date')).map((catalog) => ({ addon, catalog }))
+    : []);
+  const allChannels = [...unique.values()];
+  return { channels: prefs ? applyLivePreferences(allChannels, prefs, new Map()) : allChannels, allChannels, sources, addons: usaTv.map(({ addon }) => addon) };
+}
+
+export async function addonGuide(addon: LiveAddon, catalog: ManifestCatalog, date: string, ctx?: ExecutionContext) {
+  const rows: Array<{ id: string; programmes: LiveProgramme[] }> = [];
+  const seen = new Set<string>();
+  for (let page = 0, skip = 0; page < 5; page++) {
+    const url = catalogUrl(addon.manifestUrl, catalog.id, { date, skip });
+    const key = `live:guide-addon:v1:${await urlHash(url)}`;
+    let details = await getEdgeCache<MetaPreview[]>(key);
+    if (!details) {
+      const payload = await fetchJson<{ metasDetailed?: MetaPreview[] }>(url);
+      if (!Array.isArray(payload?.metasDetailed)) throw new LiveError('The addon returned an invalid guide.');
+      details = payload.metasDetailed;
+      await setEdgeCache(key, details, 5 * 60, ctx);
+    }
+    let added = false;
+    for (const detail of details) {
+      if (!detail || typeof detail.id !== 'string' || seen.has(detail.id)) continue;
+      seen.add(detail.id);
+      added = true;
+      const programmes: LiveProgramme[] = [];
+      for (const video of Array.isArray(detail.videos) ? detail.videos : []) {
+        const startsAt = typeof video?.startTime === 'string' ? Date.parse(video.startTime) : NaN;
+        const endsAt = typeof video?.endTime === 'string' ? Date.parse(video.endTime) : NaN;
+        if (typeof video?.title !== 'string' || !video.title.trim() || !Number.isFinite(startsAt) || !(endsAt > startsAt)) continue;
+        programmes.push({
+          id: typeof video.id === 'string' ? video.id : String(startsAt),
+          title: video.title.trim().slice(0, 180), startsAt, endsAt,
+          description: typeof video.overview === 'string' ? video.overview.trim().slice(0, 500) : undefined,
+        });
+      }
+      rows.push({ id: `${addon.id}:${detail.id}`, programmes });
+    }
+    if (!added || !supportsExtra(catalog, 'skip')) break;
+    skip += details.length;
+  }
+  return rows;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -233,14 +322,27 @@ function qualityStatus(summary: ChannelQuality | undefined, minHeight: number): 
   return summary.complete ? 'below' : 'unknown';
 }
 
-async function loadQuality(env: AppBindings, addonIds: string[]): Promise<Map<string, ChannelQuality>> {
+function qualityTtl(height: number): number {
+  if (height === -1) return DEAD_TTL_SECONDS;
+  return height === 0 ? UNMEASURED_TTL_SECONDS : QUALITY_TTL_SECONDS;
+}
+
+async function loadQuality(env: AppBindings, ids: string[], byChannel = false): Promise<Map<string, ChannelQuality>> {
   const map = new Map<string, ChannelQuality>();
-  if (!addonIds.length) return map;
-  const rows = await env.DB.prepare(`SELECT channel_id, best_height, complete, checked_at FROM live_channel_quality WHERE addon_id IN (${addonIds.map(() => '?').join(',')})`)
-    .bind(...addonIds.slice(0, 50))
-    .all<{ channel_id: string; best_height: number; complete: number; checked_at: number }>()
-    .then((result) => result.results ?? []).catch(() => []);
-  for (const row of rows) map.set(row.channel_id, { best: row.best_height, complete: row.complete === 1, checkedAt: row.checked_at });
+  const now = Date.now() / 1000;
+  const column = byChannel ? 'channel_id' : 'addon_id';
+  for (let offset = 0; offset < ids.length; offset += 50) {
+    const batch = ids.slice(offset, offset + 50);
+    const rows = await env.DB.prepare(`SELECT channel_id, best_height, complete, checked_at FROM live_channel_quality WHERE ${column} IN (${batch.map(() => '?').join(',')}) AND checked_at > ?`)
+      .bind(...batch, Math.floor(now) - QUALITY_TTL_SECONDS)
+      .all<{ channel_id: string; best_height: number; complete: number; checked_at: number }>()
+      .then((result) => result.results ?? []).catch(() => []);
+    for (const row of rows) {
+      if (row.checked_at > now - qualityTtl(row.best_height)) {
+        map.set(row.channel_id, { best: row.best_height, complete: row.complete === 1, checkedAt: row.checked_at });
+      }
+    }
+  }
   return map;
 }
 
@@ -252,8 +354,9 @@ export function applyLivePreferences(channels: LiveChannel[], prefs: PlaybackPre
     if (prefs.liveLanguage !== 'all' && isSpanishChannel(channel) !== (prefs.liveLanguage === 'es')) return [];
     if (channel.genres.length && channel.genres.every((genre) => hidden.has(genre.toLowerCase()))) return [];
     const summary = quality.get(channel.id);
-    if (qualityStatus(summary, minHeight) === 'below') return [];
-    return [{ ...channel, quality: summary && summary.best > 0 ? summary.best : null }];
+    const status = qualityStatus(summary, minHeight);
+    if (status === 'below') return [];
+    return [{ ...channel, quality: status === 'ok' && summary && summary.best > 0 ? summary.best : null }];
   });
 }
 
@@ -265,14 +368,16 @@ export async function liveHome(env: AppBindings, prefs: PlaybackPreferences, ctx
   const addons = await listLiveAddons(env);
   if (!addons.length) return { configured: false, rows: [], genres: [] };
   const manifests = await Promise.all(addons.map((addon) => fetchManifest(addon.manifestUrl, ctx).catch(() => null)));
+  if (manifests.every((manifest) => !manifest)) throw new LiveError('Live TV sources are unavailable right now.');
   const wanted = addons.flatMap((addon, index) => (manifests[index] ? tvCatalogs(manifests[index]!) : [])
     .filter(listable)
     .map((catalog) => ({ addon, catalog, addonName: manifests[index]!.name?.trim() || addon.name })))
     .slice(0, MAX_ROWS);
   const [lists, quality] = await Promise.all([
-    Promise.all(wanted.map(({ addon, catalog }) => fetchCatalog(addon, catalog.id, undefined, ctx).catch(() => []))),
+    Promise.all(wanted.map(({ addon, catalog }) => fetchCatalog(addon, catalog.id, undefined, ctx).catch(() => null))),
     loadQuality(env, addons.map((addon) => addon.id)),
   ]);
+  if (lists.length && lists.every((list) => list === null)) throw new LiveError('Live TV channel catalogs are unavailable right now.');
   const hidden = new Set(prefs.liveHiddenGenres.map((genre) => genre.toLowerCase()));
   const allGenres = new Set<string>();
   const rows: LiveRow[] = [];
@@ -280,13 +385,17 @@ export async function liveHome(env: AppBindings, prefs: PlaybackPreferences, ctx
     const id = `${addon.id}:${catalog.id}`;
     const title = catalog.name?.trim() || addonName;
     const genres = genreOptions(catalog);
-    const raw = lists[index]!;
+    const raw = lists[index] ?? [];
     for (const genre of genres.length ? genres : raw.flatMap((channel) => channel.genres)) allGenres.add(genre);
     const channels = applyLivePreferences(raw, prefs, quality);
     const tagged = genres.length > 0 && raw.some((channel) => channel.genres.length > 0);
     if (!tagged) {
       rows.push({ id, title, addonName, channels: channels.slice(0, HOME_ROW_LIMIT), total: channels.length, genres });
       return;
+    }
+    const categories = new Set(genres.map((genre) => genre.toLowerCase()));
+    if (channels.some((channel) => channel.genres.every((genre) => !categories.has(genre.toLowerCase())))) {
+      rows.push({ id, title, addonName, channels: channels.slice(0, HOME_ROW_LIMIT), total: channels.length, genres });
     }
     for (const genre of genres) {
       if (hidden.has(genre.toLowerCase())) continue;
@@ -316,13 +425,24 @@ export async function liveCatalog(env: AppBindings, rowId: string, genre: string
   const manifest = await fetchManifest(addon.manifestUrl, ctx);
   const catalog = tvCatalogs(manifest).find((entry) => entry.id === catalogId);
   if (!catalog) throw new LiveError('That channel list is no longer available.', 404);
+  if (genre && prefs.liveHiddenGenres.some((hidden) => hidden.toLowerCase() === genre.toLowerCase())) {
+    throw new LiveError('This category is hidden in your Live TV settings.', 404);
+  }
+  const filtered = genre && supportsExtra(catalog, 'genre')
+    ? await fetchCatalog(addon, catalog.id, { genre }, ctx).catch((failure: unknown) => {
+      if (!listable(catalog)) throw failure;
+      return null;
+    })
+    : null;
   const [raw, quality] = await Promise.all([
-    fetchCatalog(addon, catalog.id, genre && supportsExtra(catalog, 'genre') ? { genre } : undefined, ctx),
+    filtered ?? fetchLineup(addon, catalog, ctx),
     loadQuality(env, [addon.id]),
   ]);
-  const channels = applyLivePreferences(raw, prefs, quality);
+  const channels = applyLivePreferences(raw, prefs, quality).filter((channel) => (
+    !genre || (filtered && !channel.genres.length) || channel.genres.some((value) => value.toLowerCase() === genre.toLowerCase())
+  ));
   const addonName = manifest.name?.trim() || addon.name;
-  return { id: rowId, title: catalog.name?.trim() || addonName, addonName, channels, total: channels.length, genres: genreOptions(catalog) };
+  return { id: rowId, title: genre || catalog.name?.trim() || addonName, addonName, channels, total: channels.length, genres: genreOptions(catalog), genre };
 }
 
 /** Channel search across every searchable `tv` catalog, falling back to name matching. */
@@ -334,14 +454,17 @@ export async function liveSearch(env: AppBindings, query: string, prefs: Playbac
     const manifest = await fetchManifest(addon.manifestUrl, ctx).catch(() => null);
     if (!manifest) return [];
     const catalogs = tvCatalogs(manifest);
-    const searchable = catalogs.filter((catalog) => supportsExtra(catalog, 'search'));
-    if (searchable.length) {
-      const lists = await Promise.all(searchable.slice(0, 3).map((catalog) => fetchCatalog(addon, catalog.id, { search: q }, ctx).catch(() => [])));
-      return lists.flat();
-    }
     const needle = q.toLowerCase();
-    const lists = await Promise.all(catalogs.filter(listable).slice(0, 4).map((catalog) => fetchCatalog(addon, catalog.id, undefined, ctx).catch(() => [])));
-    return lists.flat().filter((channel) => channel.name.toLowerCase().includes(needle));
+    const lists = await Promise.all(catalogs.filter((catalog) => listable(catalog) || supportsExtra(catalog, 'search')).slice(0, 6).map(async (catalog) => {
+      if (supportsExtra(catalog, 'search')) {
+        const searched = await fetchCatalog(addon, catalog.id, { search: q }, ctx).catch(() => null);
+        if (searched?.length) return searched;
+      }
+      if (!listable(catalog)) return [];
+      const channels = await fetchCatalog(addon, catalog.id, undefined, ctx).catch(() => []);
+      return channels.filter((channel) => channel.name.toLowerCase().includes(needle));
+    }));
+    return lists.flat();
   }));
   const seen = new Set<string>();
   const unique = results.flat().filter((channel) => (seen.has(channel.id) ? false : (seen.add(channel.id), true)));
@@ -380,6 +503,7 @@ export interface StreamProbe {
   height: number;
   /** Video codec of the best variant, when the playlist states it. */
   codec: string | null;
+  format?: LiveStreamFormat;
 }
 
 /** Best variant of a playlist: its height class and video codec. */
@@ -408,35 +532,40 @@ export function playlistHeight(text: string): number {
   return playlistInfo(text).height;
 }
 
-async function readLimited(res: Response, limit: number): Promise<string> {
+async function readLimited(res: Response, limit: number, requireComplete = false): Promise<string> {
   if (!res.body) return '';
   const reader = res.body.getReader();
-  const chunks: Uint8Array[] = [];
+  const decoder = new TextDecoder();
+  const chunks: string[] = [];
   let size = 0;
   try {
     while (size < limit) {
       const { done, value } = await reader.read();
       if (done || !value) break;
-      chunks.push(value);
-      size += value.byteLength;
+      const available = limit - size;
+      if (requireComplete && value.byteLength >= available) throw new LiveError('The upstream playlist is too large.');
+      chunks.push(decoder.decode(value.subarray(0, available), { stream: true }));
+      size += Math.min(value.byteLength, available);
     }
   } finally {
     reader.cancel().catch(() => undefined);
   }
-  const all = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) { all.set(chunk, offset); offset += chunk.byteLength; }
-  return new TextDecoder().decode(all.slice(0, limit));
+  chunks.push(decoder.decode());
+  return chunks.join('');
 }
 
 export async function probeStream(url: string, headers?: Record<string, string>): Promise<StreamProbe> {
   try {
-    const res = await fetch(url, { headers: { 'User-Agent': BROWSER_UA, ...(headers ?? {}) }, redirect: 'follow', signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
-    if (!res.ok) {
+    const { response: res, url: finalUrl } = await fetchMedia(url, headers, AbortSignal.timeout(PROBE_TIMEOUT_MS));
+    const type = res.headers.get('content-type') ?? '';
+    if (!res.ok || isErrorContent(type)) {
       res.body?.cancel().catch(() => undefined);
       return { height: -1, codec: null };
     }
-    return playlistInfo(await readLimited(res, PROBE_MAX_BYTES));
+    const text = await readLimited(res, PROBE_MAX_BYTES);
+    if (text.trimStart().startsWith('#EXTM3U')) return { ...playlistInfo(text), format: 'hls' };
+    const format = /(?:^|\/)mp2t\b/i.test(type) ? 'mpegts' : /^video\//i.test(type) ? 'direct' : streamFormat(finalUrl);
+    return format === 'hls' ? { height: -1, codec: null } : { height: 0, codec: null, format };
   } catch {
     return { height: -1, codec: null };
   }
@@ -450,24 +579,74 @@ async function urlHash(url: string): Promise<string> {
 interface UsableStream { url: string; headers?: Record<string, string>; name?: string; title?: string; description?: string }
 
 /** The channel's playable streams (audio-only entries dropped), cached briefly. */
-async function fetchStreamList(addon: LiveAddon, metaId: string, ctx?: ExecutionContext): Promise<UsableStream[]> {
-  const url = `${addonBase(addon.manifestUrl)}/stream/tv/${encodeURIComponent(metaId)}.json`;
-  const key = `live:streams:v1:${url}`;
-  const cached = await getEdgeCache<UsableStream[]>(key);
+async function fetchStreamList(addon: LiveAddon, metaId: string, ctx?: ExecutionContext, refresh = false): Promise<UsableStream[]> {
+  const url = addonUrl(addon.manifestUrl, `stream/tv/${encodeURIComponent(metaId)}.json`);
+  const key = `live:streams:v2:${await urlHash(url)}`;
+  const cached = refresh ? null : await getEdgeCache<UsableStream[]>(key);
   if (cached) return cached;
   const payload = await fetchJson<{ streams?: AddonStream[] }>(url);
-  const streams = (payload.streams ?? [])
-    .filter((stream) => typeof stream.url === 'string' && /^https?:\/\//i.test(stream.url) && !/^audio$/i.test(stream.name?.trim() ?? ''))
-    .slice(0, MAX_STREAMS)
-    .map((stream): UsableStream => ({
-      url: stream.url!,
-      headers: sanitizeHeaders(stream.behaviorHints?.proxyHeaders?.request),
-      name: stream.name,
-      title: stream.title,
-      description: stream.description,
-    }));
+  if (!Array.isArray(payload?.streams)) throw new LiveError('The source did not return a valid stream list.');
+  const seen = new Set<string>();
+  const streams: UsableStream[] = [];
+  for (const stream of payload.streams) {
+    if (streams.length === MAX_STREAMS) break;
+    if (typeof stream?.url !== 'string' || stream.url.length > 4000 || (typeof stream.name === 'string' && /^audio$/i.test(stream.name.trim()))) continue;
+    let target: string;
+    try { target = liveHttpUrl(stream.url).toString(); } catch { continue; }
+    const headers = sanitizeHeaders(stream.behaviorHints?.proxyHeaders?.request);
+    const identity = streamIdentity(target, headers);
+    if (seen.has(identity)) continue;
+    seen.add(identity);
+    streams.push({
+      url: target,
+      headers,
+      name: typeof stream.name === 'string' ? stream.name : undefined,
+      title: typeof stream.title === 'string' ? stream.title : undefined,
+      description: typeof stream.description === 'string' ? stream.description : undefined,
+    });
+  }
   await setEdgeCache(key, streams, STREAM_LIST_TTL_SECONDS, ctx);
   return streams;
+}
+
+function streamIdentity(url: string, headers?: Record<string, string>): string {
+  if (!headers) return url;
+  const entries = Object.entries(headers).map(([name, value]) => [name.toLowerCase(), value]).sort();
+  return JSON.stringify([url, entries]);
+}
+
+// Six channels per guide page: 4 media requests each, plus schedules, stays under 50 subrequests.
+const GUIDE_MEDIA_REQUESTS_PER_CHANNEL = 4;
+const GUIDE_PLAYABLE_TTL_MS = 60_000;
+const GUIDE_RETRY_MS = 30_000;
+
+interface GuideProbeBudget { left: number; exhausted?: boolean }
+interface GuideAvailability { checkedAt: number; height: number | null; index: number }
+
+/** Verify a current stream from this exact addon and channel. Continue with the next streams after a miss. */
+export async function guideStreamHeight(addon: LiveAddon, channelId: string, prefs: PlaybackPreferences, ctx?: ExecutionContext): Promise<number | null> {
+  const [addonId, metaId] = splitId(channelId);
+  if (addon.id !== addonId) return null;
+  const minHeight = liveMinHeight(prefs.liveMinQuality);
+  const key = `live:guide-availability:v1:${channelId}:${minHeight}`;
+  const previous = await getEdgeCache<GuideAvailability>(key);
+  if (previous && Date.now() - previous.checkedAt < (previous.height === null ? GUIDE_RETRY_MS : GUIDE_PLAYABLE_TTL_MS)) {
+    return previous.height;
+  }
+  const streams = await fetchStreamList(addon, metaId, ctx);
+  // Addon labels only choose probe order. The fetched video still has to meet the minimum.
+  const highQualityHint = (stream: UsableStream) => /\b(?:FHD|UHD|1080p?|2160p?|4K)\b/i.test(`${stream.name ?? ''} ${stream.title ?? ''}`);
+  const ordered = minHeight > 0 ? [...streams].sort((a, b) => Number(highQualityHint(b)) - Number(highQualityHint(a))) : streams;
+  const budget: GuideProbeBudget = { left: GUIDE_MEDIA_REQUESTS_PER_CHANNEL };
+  let index = ordered.length ? (previous?.index ?? 0) % ordered.length : 0;
+  let height: number | null = null;
+  for (let count = 0; count < ordered.length && budget.left > 0; count++) {
+    height = await probeGuideStream(ordered[index]!, minHeight, budget).catch(() => null);
+    if (height !== null || budget.exhausted) break;
+    index = (index + 1) % ordered.length;
+  }
+  await setEdgeCache(key, { checkedAt: Date.now(), height, index }, 15 * 60, ctx);
+  return height;
 }
 
 /**
@@ -475,16 +654,17 @@ async function fetchStreamList(addon: LiveAddon, metaId: string, ctx?: Execution
  * the rest are probed, in order, until `budget` probes are spent or `enough` says to stop.
  */
 async function measureStreams(env: AppBindings, streams: UsableStream[], budget: { left: number }, enough?: (height: number) => boolean): Promise<Array<StreamProbe | null>> {
-  const hashes = await Promise.all(streams.map((stream) => urlHash(stream.url)));
+  const hashes = await Promise.all(streams.map((stream) => urlHash(streamIdentity(stream.url, stream.headers))));
   const now = Math.floor(Date.now() / 1000);
   const known = new Map<string, StreamProbe>();
   if (hashes.length) {
-    const rows = await env.DB.prepare(`SELECT url_hash, height, video_codec, checked_at FROM live_stream_quality WHERE url_hash IN (${hashes.map(() => '?').join(',')})`)
-      .bind(...hashes).all<{ url_hash: string; height: number; video_codec: string | null; checked_at: number }>()
+    const rows = await env.DB.prepare(`SELECT url_hash, height, video_codec, checked_at, format FROM live_stream_quality WHERE url_hash IN (${hashes.map(() => '?').join(',')})`)
+      .bind(...hashes).all<{ url_hash: string; height: number; video_codec: string | null; checked_at: number; format: LiveStreamFormat | null }>()
       .then((result) => result.results ?? []).catch(() => []);
     for (const row of rows) {
-      const ttl = row.height === -1 ? DEAD_TTL_SECONDS : QUALITY_TTL_SECONDS;
-      if (row.checked_at > now - ttl) known.set(row.url_hash, { height: row.height, codec: row.video_codec });
+      if (row.checked_at > now - qualityTtl(row.height)) {
+        known.set(row.url_hash, { height: row.height, codec: row.video_codec, format: row.format ?? (row.height > 0 ? 'hls' : undefined) });
+      }
     }
   }
   const probes: Array<StreamProbe | null> = hashes.map((hash) => known.get(hash) ?? null);
@@ -499,8 +679,8 @@ async function measureStreams(env: AppBindings, streams: UsableStream[], budget:
     const results = await Promise.all(wave.map((index) => probeStream(streams[index]!.url, streams[index]!.headers)));
     wave.forEach((index, i) => {
       probes[index] = results[i]!;
-      writes.push(env.DB.prepare('INSERT OR REPLACE INTO live_stream_quality (url_hash, height, video_codec, checked_at) VALUES (?, ?, ?, ?)')
-        .bind(hashes[index]!, results[i]!.height, results[i]!.codec, now));
+      writes.push(env.DB.prepare('INSERT OR REPLACE INTO live_stream_quality (url_hash, height, video_codec, checked_at, format) VALUES (?, ?, ?, ?, ?)')
+        .bind(hashes[index]!, results[i]!.height, results[i]!.codec, now, results[i]!.format ?? null));
     });
     if (enough && results.some((probe) => enough(probe.height))) break;
   }
@@ -525,10 +705,11 @@ export async function liveCheck(env: AppBindings, channelIds: string[], prefs: P
   const minHeight = liveMinHeight(prefs.liveMinQuality);
   const enough = (height: number) => (minHeight > 0 ? height >= minHeight : height >= 0);
   const addons = await listLiveAddons(env);
-  const quality = await loadQuality(env, addons.map((addon) => addon.id));
-  const results: Record<string, { status: LiveCheckStatus; quality: number | null }> = {};
+  const ids = [...new Set(channelIds.slice(0, 12))];
+  const quality = await loadQuality(env, ids, true);
+  const results: Record<string, { status: LiveCheckStatus; quality: number | null }> = Object.create(null);
   const budget = { left: CHECK_PROBE_BUDGET };
-  for (const channelId of channelIds.slice(0, 12)) {
+  for (const channelId of ids) {
     let summary = quality.get(channelId);
     let status = qualityStatus(summary, minHeight);
     if (status === 'unknown' && budget.left > 0) {
@@ -568,40 +749,42 @@ function qualityLabel(height: number | null): string | null {
 export async function liveResolve(env: AppBindings, channelId: string, prefs: PlaybackPreferences, ctx?: ExecutionContext): Promise<{ channel: LiveChannel; streams: LiveStream[]; filtered: number }> {
   const [addonId, metaId] = splitId(channelId);
   const addon = await addonById(env, addonId);
-  const base = addonBase(addon.manifestUrl);
   const [list, metaPayload] = await Promise.all([
-    fetchStreamList(addon, metaId, ctx),
-    fetchJson<{ meta?: MetaPreview }>(`${base}/meta/tv/${encodeURIComponent(metaId)}.json`).catch(() => null),
+    fetchStreamList(addon, metaId, ctx, true),
+    fetchJson<{ meta?: MetaPreview }>(addonUrl(addon.manifestUrl, `meta/tv/${encodeURIComponent(metaId)}.json`)).catch(() => null),
   ]);
-  const channel = toChannel(addon.id, { ...(metaPayload?.meta ?? {}), id: metaId, name: metaPayload?.meta?.name ?? metaId })!;
+  const channel = toChannel(addon.id, { ...(metaPayload?.meta ?? {}), id: metaId })
+    ?? toChannel(addon.id, { id: metaId, name: metaId });
+  if (!channel) throw new LiveError('Unknown channel.', 404);
   const probes = await measureStreams(env, list, { left: RESOLVE_PROBE_BUDGET });
   const summary = await saveChannelQuality(env, addonId, channelId, probes);
   channel.quality = summary.best > 0 ? summary.best : null;
   const minHeight = liveMinHeight(prefs.liveMinQuality);
-  const secret = await relaySecret(env);
   const candidates = list
-    .map((stream, index) => ({ stream, index, height: probes[index]?.height ?? null, codec: probes[index]?.codec ?? null }))
+    .map((stream, index) => ({
+      stream, height: probes[index]?.height ?? null, codec: probes[index]?.codec ?? null,
+      format: probes[index]?.format ?? streamFormat(stream.url),
+    }))
     // Unmeasured (budget ran out) streams are only offered when no minimum is set.
     .filter(({ height }) => (minHeight > 0 ? height !== null && height >= minHeight : height === null || height >= 0))
     // Best quality first; at equal quality H.264 before HEVC/AV1, which not every device decodes.
-    .sort((a, b) => (b.height ?? 0) - (a.height ?? 0) || codecRank(a.codec) - codecRank(b.codec) || a.index - b.index)
+    .sort((a, b) => (b.height ?? 0) - (a.height ?? 0) || codecRank(a.codec) - codecRank(b.codec) || Number(a.format !== 'hls') - Number(b.format !== 'hls'))
     .slice(0, 12);
-  const streams = await Promise.all(candidates.map(async ({ stream, height, codec }, position): Promise<LiveStream> => {
+  const filtered = minHeight > 0 ? probes.filter((probe) => !probe || (probe.height >= 0 && probe.height < minHeight)).length : 0;
+  if (!candidates.length) return { channel, streams: [], filtered };
+  const secret = await relaySecret(env);
+  const streams = await Promise.all(candidates.map(async ({ stream, height, codec, format }, position): Promise<LiveStream> => {
     const note = stream.title ?? (stream.description && !/^[A-Z0-9]{1,6}:[A-Z0-9-]*$/.test(stream.description) ? stream.description : undefined);
     return {
       id: `${position}`,
       title: [qualityLabel(height) ?? stream.name, note, `Stream ${position + 1}`].filter(Boolean).join(' · ').replace(/\s+/g, ' ').trim(),
-      format: streamFormat(stream.url),
-      url: stream.url,
-      headers: stream.headers,
+      format,
       height: height && height > 0 ? height : null,
       codec,
-      relayUrl: `/api/live/relay/${await signRelay(secret, stream.url, stream.headers, minHeight)}`,
+      relayUrl: `/api/live/relay/${await sealRelay(secret, stream.url, stream.headers, minHeight, format === 'hls')}`,
     };
   }));
-  // HLS before raw MPEG-TS at the same quality: it plays everywhere.
-  streams.sort((a, b) => (b.height ?? 0) - (a.height ?? 0) || codecRank(a.codec) - codecRank(b.codec) || Number(a.format !== 'hls') - Number(b.format !== 'hls'));
-  return { channel, streams, filtered: list.length - streams.length };
+  return { channel, streams, filtered };
 }
 
 const ALLOWED_HEADERS = /^(user-agent|referer|origin|cookie|authorization|x-[a-z0-9-]+)$/i;
@@ -609,14 +792,14 @@ const ALLOWED_HEADERS = /^(user-agent|referer|origin|cookie|authorization|x-[a-z
 function sanitizeHeaders(headers?: Record<string, string>): Record<string, string> | undefined {
   if (!headers || typeof headers !== 'object') return undefined;
   const entries = Object.entries(headers)
-    .filter(([name, value]) => ALLOWED_HEADERS.test(name) && typeof value === 'string' && value.length < 2000);
+    .filter(([name, value]) => ALLOWED_HEADERS.test(name) && typeof value === 'string' && value.length < 2000 && !/[\x00-\x1f\x7f]/.test(value))
+    .slice(0, 12);
   return entries.length ? Object.fromEntries(entries) : undefined;
 }
 
 // ---------------------------------------------------------------------------------------------
-// Relay: browsers can't play many live streams directly (CORS, required headers), so the Worker
-// fetches them for signed-in viewers. Each URL is signed so the relay only serves what an addon
-// returned (and the URLs inside its playlists), never arbitrary addresses.
+// The Worker fetches streams for signed-in viewers. Authenticated encryption keeps the addon URL
+// and its credentials server-side while letting any Worker instance read the relay link.
 
 function base64url(bytes: Uint8Array): string {
   let binary = '';
@@ -630,38 +813,44 @@ function fromBase64url(value: string): Uint8Array {
 }
 
 export async function relaySecret(env: AppBindings): Promise<CryptoKey> {
-  let secret = await env.CACHE.get(RELAY_SECRET_KEY);
-  if (!secret) {
-    secret = base64url(crypto.getRandomValues(new Uint8Array(32)));
-    await env.CACHE.put(RELAY_SECRET_KEY, secret);
+  const lookup = env.DB.prepare('SELECT secret FROM live_relay_key WHERE id = 1');
+  let row = await lookup.first<{ secret: string }>();
+  if (!row) {
+    const secret = base64url(crypto.getRandomValues(new Uint8Array(32)));
+    await env.DB.prepare('INSERT OR IGNORE INTO live_relay_key (id, secret) VALUES (1, ?)').bind(secret).run();
+    row = await lookup.first<{ secret: string }>();
   }
-  return crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
+  if (!row) throw new LiveError('The live TV relay is unavailable.');
+  return crypto.subtle.importKey('raw', fromBase64url(row.secret), 'AES-GCM', false, ['encrypt', 'decrypt']);
 }
 
-/** u: upstream URL, h: request headers, q: minimum variant height to keep, x: expiry. */
-type RelayPayload = { u: string; h?: Record<string, string>; q?: number; x: number };
+/** u: upstream URL, h: request headers, q: minimum height, p: playlist, x: expiry. */
+type RelayPayload = { u: string; h?: Record<string, string>; q?: number; p?: boolean; x: number };
 
-export async function signRelay(key: CryptoKey, url: string, headers?: Record<string, string>, minHeight = 0): Promise<string> {
+async function sealRelay(key: CryptoKey, url: string, headers?: Record<string, string>, minHeight = 0, playlist = false): Promise<string> {
   const payload: RelayPayload = {
     u: url,
     ...(headers ? { h: headers } : {}),
     ...(minHeight > 0 ? { q: minHeight } : {}),
+    ...(playlist ? { p: true } : {}),
     x: Math.floor(Date.now() / 1000) + RELAY_TOKEN_TTL_SECONDS,
   };
-  const body = base64url(encoder.encode(JSON.stringify(payload)));
-  const signature = new Uint8Array(await crypto.subtle.sign('HMAC', key, encoder.encode(body))).slice(0, 16);
-  return `${body}.${base64url(signature)}`;
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, encoder.encode(JSON.stringify(payload)));
+  return `v2.${base64url(iv)}.${base64url(new Uint8Array(encrypted))}`;
 }
 
 export async function verifyRelay(key: CryptoKey, token: string): Promise<RelayPayload | null> {
-  const [body, signature] = token.split('.');
-  if (!body || !signature) return null;
+  const [version, nonce, body, extra] = token.split('.');
+  if (token.length > 32_000 || version !== 'v2' || !nonce || !body || extra !== undefined) return null;
   try {
-    const expected = new Uint8Array(await crypto.subtle.sign('HMAC', key, encoder.encode(body))).slice(0, 16);
-    const given = fromBase64url(signature);
-    if (given.length !== expected.length || !given.every((byte, index) => byte === expected[index])) return null;
-    const payload = JSON.parse(new TextDecoder().decode(fromBase64url(body))) as RelayPayload;
-    if (typeof payload.u !== 'string' || !/^https?:\/\//i.test(payload.u) || payload.x < Date.now() / 1000) return null;
+    const iv = fromBase64url(nonce);
+    const bytes = fromBase64url(body);
+    if (iv.length !== 12 || base64url(iv) !== nonce || base64url(bytes) !== body) return null;
+    const decrypted = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, bytes);
+    const payload = JSON.parse(new TextDecoder().decode(decrypted)) as RelayPayload;
+    if (typeof payload.u !== 'string' || !Number.isFinite(payload.x) || payload.x <= Date.now() / 1000) return null;
+    liveHttpUrl(payload.u);
     return payload;
   } catch {
     return null;
@@ -669,10 +858,113 @@ export async function verifyRelay(key: CryptoKey, token: string): Promise<RelayP
 }
 
 const PLAYLIST_TYPE = /mpegurl|m3u/i;
+const MASTER_VARIANT = /^#EXT-X-STREAM-INF:/;
+const REDIRECT_STATUS = new Set([301, 302, 303, 307, 308]);
+
+function isErrorContent(type: string): boolean {
+  return /^(text\/html|application\/(?:xhtml\+xml|json|problem\+json))\b/i.test(type);
+}
+
+function headersForUrl(headers: Record<string, string> | undefined, from: string, to: string) {
+  if (!headers || new URL(from).origin === new URL(to).origin) return headers;
+  const retained = Object.entries(headers).filter(([name]) => /^(user-agent|referer|origin)$/i.test(name));
+  return retained.length ? Object.fromEntries(retained) : undefined;
+}
+
+async function fetchMedia(url: string, provided?: Record<string, string>, signal?: AbortSignal, range?: string, budget?: GuideProbeBudget) {
+  let target = liveHttpUrl(url);
+  let requestHeaders = provided;
+  for (let hop = 0; hop < 5; hop++) {
+    if (budget) {
+      if (budget.left === 0) {
+        budget.exhausted = true;
+        throw new LiveError('The guide reached its stream check limit.');
+      }
+      budget.left--;
+    }
+    const headers = new Headers({ 'User-Agent': BROWSER_UA, ...requestHeaders });
+    if (range && /^bytes=(?:\d+-\d*|-\d+)$/.test(range)) headers.set('Range', range);
+    const response = await fetch(target.toString(), { headers, redirect: 'manual', signal });
+    const location = response.headers.get('location');
+    if (!location || !REDIRECT_STATUS.has(response.status)) return { response, url: target.toString(), requestHeaders };
+    void response.body?.cancel().catch(() => undefined);
+    const next = liveHttpUrl(location, target.toString());
+    requestHeaders = headersForUrl(requestHeaders, target.toString(), next.toString());
+    target = next;
+  }
+  throw new LiveError('The channel redirected too many times.');
+}
+
+async function hasMediaBytes(response: Response): Promise<boolean> {
+  const type = response.headers.get('content-type') ?? '';
+  if (!response.ok || isErrorContent(type) || /^(?:text\/|audio\/)/i.test(type)) {
+    void response.body?.cancel().catch(() => undefined);
+    return false;
+  }
+  const reader = response.body?.getReader();
+  if (!reader) return false;
+  try {
+    const { value } = await reader.read();
+    return Boolean(value?.length);
+  } finally {
+    void reader.cancel().catch(() => undefined);
+  }
+}
+
+async function probeGuideStream(stream: UsableStream, minHeight: number, budget: GuideProbeBudget): Promise<number | null> {
+  const signal = AbortSignal.timeout(PROBE_TIMEOUT_MS);
+  const source = await fetchMedia(stream.url, stream.headers, signal, undefined, budget);
+  const type = source.response.headers.get('content-type') ?? '';
+  if (!source.response.ok || isErrorContent(type)) {
+    void source.response.body?.cancel().catch(() => undefined);
+    return null;
+  }
+  if (/^video\//i.test(type) && streamFormat(source.url) !== 'hls' && !PLAYLIST_TYPE.test(type)) {
+    if (minHeight === 0) return await hasMediaBytes(source.response) ? 0 : null;
+    void source.response.body?.cancel().catch(() => undefined);
+    return null;
+  }
+  const root = await readLimited(source.response, PROBE_MAX_BYTES);
+  if (!root.trimStart().startsWith('#EXTM3U')) return null;
+  const lines = root.split(/\r?\n/).map((line) => line.trim());
+  const segmentWorks = async (playlist: string[], url: string, headers?: Record<string, string>) => {
+    const segments = playlist.filter((line) => line && !line.startsWith('#'));
+    const segment = segments.at(-2) ?? segments[0];
+    if (!segment || !playlist.some((line) => line.startsWith('#EXTINF:'))) return false;
+    const target = liveHttpUrl(segment, url).toString();
+    const { response } = await fetchMedia(target, headersForUrl(headers, url, target), signal, 'bytes=0-1023', budget);
+    return hasMediaBytes(response);
+  };
+  if (!lines.some((line) => MASTER_VARIANT.test(line))) {
+    return minHeight === 0 && await segmentWorks(lines, source.url, source.requestHeaders) ? 0 : null;
+  }
+  const variants: Array<{ uri: string; height: number }> = [];
+  let height: number | undefined;
+  for (const line of lines) {
+    if (MASTER_VARIANT.test(line)) height = playlistInfo(`#EXTM3U\n${line}`).height;
+    else if (height !== undefined && line && !line.startsWith('#')) {
+      if (height >= minHeight) variants.push({ uri: line, height });
+      height = undefined;
+    }
+  }
+  variants.sort((a, b) => b.height - a.height);
+  for (const variant of variants) {
+    const url = liveHttpUrl(variant.uri, source.url).toString();
+    const leaf = await fetchMedia(url, headersForUrl(source.requestHeaders, source.url, url), signal, undefined, budget);
+    if (!leaf.response.ok) {
+      void leaf.response.body?.cancel().catch(() => undefined);
+      continue;
+    }
+    const text = await readLimited(leaf.response, PROBE_MAX_BYTES);
+    if (text.trimStart().startsWith('#EXTM3U') && await segmentWorks(text.split(/\r?\n/).map((line) => line.trim()), leaf.url, leaf.requestHeaders)) {
+      return variant.height;
+    }
+  }
+  return null;
+}
 
 /**
- * In a master playlist, drop variants below `minHeight` as long as at least one variant meets it
- * (variants that don't state a resolution are kept).
+ * Enforce the floor in master playlists. Media playlists inherit the verified variant resolution.
  */
 export function filterVariants(lines: string[], minHeight: number): string[] {
   if (minHeight <= 0) return lines;
@@ -680,15 +972,13 @@ export function filterVariants(lines: string[], minHeight: number): string[] {
     const match = /RESOLUTION=(\d+)x(\d+)/i.exec(line);
     return match ? heightClass(Number(match[1]), Number(match[2])) : null;
   };
-  const variants = lines.filter((line) => line.startsWith('#EXT-X-STREAM-INF'));
-  if (!variants.some((line) => (heightOf(line) ?? 0) >= minHeight)) return lines;
   const out: string[] = [];
   let skipUri = false;
   for (const line of lines) {
-    if (line.startsWith('#EXT-X-STREAM-INF') || line.startsWith('#EXT-X-I-FRAME-STREAM-INF')) {
+    if (MASTER_VARIANT.test(line) || line.startsWith('#EXT-X-I-FRAME-STREAM-INF:')) {
       const height = heightOf(line);
-      const drop = height !== null && height < minHeight;
-      if (line.startsWith('#EXT-X-STREAM-INF')) skipUri = drop;
+      const drop = height === null || height < minHeight;
+      if (MASTER_VARIANT.test(line)) skipUri = drop;
       if (drop) continue;
       out.push(line);
       continue;
@@ -704,66 +994,78 @@ export function filterVariants(lines: string[], minHeight: number): string[] {
 
 /** Rewrite every URI in an HLS playlist to go through the relay with the same headers. */
 export async function rewritePlaylist(key: CryptoKey, text: string, playlistUrl: string, headers?: Record<string, string>, minHeight = 0): Promise<string> {
-  const relay = async (uri: string) => {
-    const absolute = new URL(uri, playlistUrl).toString();
-    return `/api/live/relay/${await signRelay(key, absolute, headers, minHeight)}`;
+  const relay = async (uri: string, playlist = false) => {
+    const absolute = liveHttpUrl(uri, playlistUrl).toString();
+    return `/api/live/relay/${await sealRelay(key, absolute, headersForUrl(headers, playlistUrl, absolute), minHeight, playlist)}`;
   };
-  const lines = filterVariants(text.split(/\r?\n/), minHeight);
-  const out: string[] = [];
-  for (const line of lines) {
-    if (!line || line.startsWith('#')) {
-      if (line.startsWith('#') && /URI="/.test(line)) {
-        const parts: string[] = [];
-        let rest = line;
-        let match: RegExpExecArray | null;
-        const pattern = /URI="([^"]*)"/;
-        while ((match = pattern.exec(rest))) {
-          parts.push(rest.slice(0, match.index), `URI="${await relay(match[1]!)}"`);
-          rest = rest.slice(match.index + match[0].length);
-        }
-        out.push(parts.join('') + rest);
-      } else {
-        out.push(line);
-      }
-      continue;
-    }
-    out.push(await relay(line.trim()));
+  const source = text.split(/\r?\n/).map((line) => line.trim());
+  const lines = filterVariants(source, minHeight);
+  if (source.some((line) => MASTER_VARIANT.test(line)) && !lines.some((line) => MASTER_VARIANT.test(line))) {
+    throw new LiveError('This stream no longer meets the minimum live TV quality.');
   }
-  return out.join('\n');
+  let nextIsPlaylist = false;
+  const rewritten = await Promise.all(lines.map(async (line) => {
+    if (!line) return line;
+    if (!line.startsWith('#')) {
+      const playlist = nextIsPlaylist;
+      nextIsPlaylist = false;
+      return relay(line, playlist);
+    }
+    if (MASTER_VARIANT.test(line)) nextIsPlaylist = true;
+    if (!/^#EXT-X-/.test(line)) return line;
+    let offset = 0;
+    const parts: string[] = [];
+    const playlist = /^#EXT-X-(MEDIA|I-FRAME-STREAM-INF|RENDITION-REPORT):/.test(line);
+    for (const match of line.matchAll(/\bURI="([^"]+)"/g)) {
+      parts.push(line.slice(offset, match.index), `URI="${await relay(match[1]!, playlist)}"`);
+      offset = match.index + match[0].length;
+    }
+    return parts.join('') + line.slice(offset);
+  }));
+  return rewritten.join('\n');
 }
 
-export async function relayResponse(env: AppBindings, token: string, range: string | undefined): Promise<Response> {
+export async function relayResponse(env: AppBindings, token: string, range: string | undefined, query: URLSearchParams): Promise<Response> {
   const key = await relaySecret(env);
   const payload = await verifyRelay(key, token);
   if (!payload) return Response.json({ error: 'This live stream link has expired. Reopen the channel.', code: 'NOT_FOUND' }, { status: 404 });
-  const headers = new Headers({ 'User-Agent': BROWSER_UA });
-  for (const [name, value] of Object.entries(payload.h ?? {})) headers.set(name, value);
-  if (range && /^bytes=\d*-\d*$/.test(range)) headers.set('Range', range);
-  let upstream: Response;
+  const url = new URL(payload.u);
+  if (payload.p) {
+    const params = [['_HLS_msn', /^\d{1,14}$/], ['_HLS_part', /^\d{1,10}$/], ['_HLS_skip', /^(YES|v2)$/]] as const;
+    for (const [name, pattern] of params) {
+      const value = query.get(name);
+      if (value && pattern.test(value) && !url.searchParams.has(name)) url.search += `${url.search ? '&' : '?'}${name}=${value}`;
+    }
+  }
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15_000);
   try {
-    upstream = await fetch(payload.u, { headers, redirect: 'follow' });
+    const { response: upstream, url: finalUrl, requestHeaders } = await fetchMedia(url.toString(), payload.h, controller.signal, range);
+    const type = upstream.headers.get('content-type') ?? '';
+    if (!upstream.ok || isErrorContent(type)) {
+      void upstream.body?.cancel().catch(() => undefined);
+      throw new LiveError('The channel did not return a playable stream.');
+    }
+    const out = new Headers({
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'none'; sandbox",
+    });
+    if (payload.p || PLAYLIST_TYPE.test(type) || /\.m3u8?$/i.test(new URL(finalUrl).pathname)) {
+      const text = await readLimited(upstream, PLAYLIST_MAX_BYTES, true);
+      if (!text.trimStart().startsWith('#EXTM3U')) throw new LiveError('The channel returned an invalid playlist.');
+      out.set('Content-Type', 'application/vnd.apple.mpegurl');
+      return new Response(await rewritePlaylist(key, text, finalUrl, requestHeaders, payload.q ?? 0), { headers: out });
+    }
+    out.set('Content-Type', /^(?:video\/|audio\/|application\/mp4\b|text\/vtt\b)/i.test(type) ? type : 'application/octet-stream');
+    for (const name of ['Content-Length', 'Content-Range', 'Accept-Ranges']) {
+      const value = upstream.headers.get(name);
+      if (value && (name !== 'Content-Length' || !upstream.headers.has('Content-Encoding'))) out.set(name, value);
+    }
+    return new Response(upstream.body, { status: upstream.status, headers: out });
   } catch {
     return Response.json({ error: 'The channel did not respond.', code: 'LIVE_UPSTREAM_ERROR' }, { status: 502 });
+  } finally {
+    clearTimeout(timeout);
   }
-  if (!upstream.ok && upstream.status !== 206) {
-    return Response.json({ error: `The channel answered ${upstream.status}.`, code: 'LIVE_UPSTREAM_ERROR' }, { status: 502 });
-  }
-  const type = upstream.headers.get('content-type') ?? '';
-  const finalUrl = upstream.url || payload.u;
-  const looksLikePlaylist = PLAYLIST_TYPE.test(type) || /\.m3u8?$/i.test(new URL(finalUrl).pathname);
-  if (looksLikePlaylist) {
-    const text = await upstream.text();
-    if (text.trimStart().startsWith('#EXTM3U')) {
-      return new Response(await rewritePlaylist(key, text, finalUrl, payload.h, payload.q ?? 0), {
-        headers: { 'Content-Type': 'application/vnd.apple.mpegurl', 'Cache-Control': 'no-store' },
-      });
-    }
-    return new Response(text, { status: upstream.status, headers: { 'Content-Type': type || 'application/octet-stream', 'Cache-Control': 'no-store' } });
-  }
-  const out = new Headers({ 'Cache-Control': 'no-store' });
-  for (const name of ['Content-Type', 'Content-Length', 'Content-Range', 'Accept-Ranges']) {
-    const value = upstream.headers.get(name);
-    if (value) out.set(name, value);
-  }
-  return new Response(upstream.body, { status: upstream.status, headers: out });
 }

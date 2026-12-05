@@ -390,10 +390,10 @@ export function AdminDashboard({ currentUser, profileId }: AdminDashboardProps) 
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">
-            Arrflix Admin Console
+            Admin Console
           </h1>
           <p className="mt-1 text-sm text-[#B3B3B3]">
-            Manage members, invites, profiles, and {debridLabel} downloads.
+            Manage members, invites, profiles, Live TV sources and guide listings, and {debridLabel} downloads.
           </p>
         </div>
         <button

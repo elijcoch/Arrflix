@@ -2,7 +2,7 @@ import { useEvent, useEventListener } from 'expo';
 import type { VideoPlayer } from 'expo-video';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View, type GestureResponderEvent } from 'react-native';
-import { Icon, IconButton, colors, tap } from './ui';
+import { Icon, IconButton, colors, easedScrim, tap } from './ui';
 
 const HIDE_AFTER_MS = 3500;
 const SKIP_SECONDS = 10;
@@ -21,7 +21,7 @@ function clock(seconds: number) {
  * platform's plus ours) that fades out while playing and comes back on tap.
  */
 export function PlayerControls({
-  player, title, subtitle, close, top, tools, footer, captionOffset,
+  player, title, subtitle, close, top, tools, footer, captionOffset, onInfo, live, badge,
 }: {
   player: VideoPlayer;
   title: string;
@@ -35,6 +35,12 @@ export function PlayerControls({
   footer?: ReactNode;
   /** Reports whether the controls are showing, so captions can move out of the way. */
   captionOffset?(visible: boolean): void;
+  /** Shows an info button by the title that opens the movie's or series' details. */
+  onInfo?(): void;
+  /** Live TV: no seek bar or skip buttons, a LIVE badge instead of the clock. */
+  live?: boolean;
+  /** A short label next to the LIVE badge (e.g. "1080p"). */
+  badge?: string;
 }) {
   const [visible, setVisible] = useState(true);
   const [time, setTime] = useState({ current: player.currentTime, buffered: 0 });
@@ -93,20 +99,36 @@ export function PlayerControls({
       ) : null}
       {visible ? (
         <View style={[StyleSheet.absoluteFill, styles.scrim]} pointerEvents="box-none">
-          <View style={styles.topBar}>
+          <View style={styles.topBar} pointerEvents="box-none">
+            <View style={styles.topShade} pointerEvents="none" />
             <IconButton icon="chevron-down" label="Close player" onPress={close} />
             <View style={styles.titles}>
-              <Text style={styles.title} numberOfLines={1}>{title}</Text>
+              <View style={styles.titleRow}>
+                <Text style={styles.title} numberOfLines={1}>{title}</Text>
+                {onInfo ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`More info about ${title}`}
+                    hitSlop={10}
+                    onPress={() => { tap(); onInfo(); }}
+                    style={({ pressed }) => [styles.info, pressed && { opacity: 0.6 }]}
+                  >
+                    <Icon name="information-circle-outline" size={22} color={colors.white} />
+                  </Pressable>
+                ) : null}
+              </View>
               {subtitle ? <Text style={styles.subtitle} numberOfLines={1}>{subtitle}</Text> : null}
             </View>
             {top}
           </View>
 
           <View style={styles.center} pointerEvents="box-none">
-            <Pressable accessibilityRole="button" accessibilityLabel={`Back ${SKIP_SECONDS} seconds`} onPress={interact(() => skip(-SKIP_SECONDS))} style={styles.skip}>
-              <Icon name="play-back" size={30} color={colors.white} />
-              <Text style={styles.skipLabel}>{SKIP_SECONDS}</Text>
-            </Pressable>
+            {live ? null : (
+              <Pressable accessibilityRole="button" accessibilityLabel={`Back ${SKIP_SECONDS} seconds`} onPress={interact(() => skip(-SKIP_SECONDS))} style={styles.skip}>
+                <Icon name="play-back" size={30} color={colors.white} />
+                <Text style={styles.skipLabel}>{SKIP_SECONDS}</Text>
+              </Pressable>
+            )}
             {buffering ? (
               <View style={styles.play}><ActivityIndicator size="large" color={colors.white} /></View>
             ) : (
@@ -119,15 +141,18 @@ export function PlayerControls({
                 <Icon name={isPlaying ? 'pause' : 'play'} size={40} color={colors.white} />
               </Pressable>
             )}
-            <Pressable accessibilityRole="button" accessibilityLabel={`Forward ${SKIP_SECONDS} seconds`} onPress={interact(() => skip(SKIP_SECONDS))} style={styles.skip}>
-              <Icon name="play-forward" size={30} color={colors.white} />
-              <Text style={styles.skipLabel}>{SKIP_SECONDS}</Text>
-            </Pressable>
+            {live ? null : (
+              <Pressable accessibilityRole="button" accessibilityLabel={`Forward ${SKIP_SECONDS} seconds`} onPress={interact(() => skip(SKIP_SECONDS))} style={styles.skip}>
+                <Icon name="play-forward" size={30} color={colors.white} />
+                <Text style={styles.skipLabel}>{SKIP_SECONDS}</Text>
+              </Pressable>
+            )}
           </View>
 
-          <View style={styles.bottom}>
+          <View style={styles.bottom} pointerEvents="box-none">
+            <View style={styles.bottomShade} pointerEvents="none" />
             {footer}
-            <View
+            {live ? null : <View
               style={styles.seekArea}
               onLayout={(event) => setWidth(Math.max(1, event.nativeEvent.layout.width))}
               accessible
@@ -158,9 +183,14 @@ export function PlayerControls({
                 <View style={[styles.played, { width: `${progress * 100}%` }]} />
               </View>
               <View pointerEvents="none" style={[styles.thumb, { left: `${progress * 100}%` }, scrub !== null && styles.thumbActive]} />
-            </View>
+            </View>}
             <View style={styles.bottomRow}>
-              <Text style={styles.time}>{clock(shown)} / {clock(duration)}</Text>
+              {live ? (
+                <View style={styles.liveRow}>
+                  <Text style={styles.liveBadge}>LIVE</Text>
+                  {badge ? <Text style={styles.qualityBadge}>{badge}</Text> : null}
+                </View>
+              ) : <Text style={styles.time}>{clock(shown)} / {clock(duration)}</Text>}
               <View style={styles.tools}>{tools}</View>
             </View>
           </View>
@@ -173,10 +203,14 @@ export function PlayerControls({
 }
 
 const styles = StyleSheet.create({
-  scrim: { backgroundColor: '#00000073', justifyContent: 'space-between' },
+  // A light overall dim for the center buttons; the bars carry their own eased fades.
+  scrim: { backgroundColor: '#00000030', justifyContent: 'space-between' },
   topBar: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10, paddingTop: 6 },
+  topShade: { position: 'absolute', left: 0, right: 0, top: 0, bottom: -44, backgroundImage: easedScrim('to bottom', 0.82) },
   titles: { flex: 1, alignItems: 'center' },
-  title: { color: colors.white, fontSize: 16, fontWeight: '700' },
+  titleRow: { flexDirection: 'row', alignItems: 'center', gap: 4, maxWidth: '100%' },
+  info: { width: 30, height: 30, alignItems: 'center', justifyContent: 'center' },
+  title: { color: colors.white, fontSize: 16, fontWeight: '700', flexShrink: 1 },
   subtitle: { color: '#D0D0D0', fontSize: 12, marginTop: 2 },
   center: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 44 },
   centerOverlay: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' },
@@ -184,6 +218,7 @@ const styles = StyleSheet.create({
   skip: { width: 56, height: 56, alignItems: 'center', justifyContent: 'center' },
   skipLabel: { color: colors.white, fontSize: 11, fontWeight: '700', marginTop: -2 },
   bottom: { paddingHorizontal: 16, paddingBottom: 8, gap: 2 },
+  bottomShade: { position: 'absolute', left: 0, right: 0, top: -52, bottom: 0, backgroundImage: easedScrim('to top', 0.85) },
   seekArea: { height: 34, justifyContent: 'center' },
   track: { height: 4, borderRadius: 2, backgroundColor: '#FFFFFF40', overflow: 'hidden' },
   buffered: { position: 'absolute', left: 0, top: 0, bottom: 0, backgroundColor: '#FFFFFF66' },
@@ -193,4 +228,7 @@ const styles = StyleSheet.create({
   bottomRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   time: { color: colors.white, fontSize: 13, fontVariant: ['tabular-nums'] },
   tools: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  liveRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  liveBadge: { color: colors.white, backgroundColor: colors.red, fontSize: 11, fontWeight: '800', letterSpacing: 0.6, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 3, overflow: 'hidden' },
+  qualityBadge: { color: colors.white, fontSize: 11, fontWeight: '700', borderWidth: 1, borderColor: '#FFFFFF55', paddingHorizontal: 5, paddingVertical: 1, borderRadius: 3 },
 });
