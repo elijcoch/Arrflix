@@ -47,6 +47,8 @@ export interface FastChannel {
   sources: Source[];
   /** Home country, when it isn't the lineup's (CBC News in the US lineup). */
   origin?: string;
+  /** Local station: the cities/states it serves. */
+  markets?: string[];
 }
 
 /** X-Forwarded-For addresses Plex and Pluto TV need to serve a country's feeds. */
@@ -132,6 +134,7 @@ function meta(channel: FastChannel, full = false) {
   return {
     id: channel.id, type: 'tv', name: channel.name, logo: channel.logo ?? undefined,
     genres: [channel.genre], ...(channel.origin ? { country: channel.origin } : {}),
+    ...(channel.markets ? { markets: channel.markets } : {}),
     ...(full && channel.description ? { description: channel.description } : {}),
   };
 }
@@ -148,6 +151,7 @@ export async function fastLiveChannels(env: AppBindings, region = 'us'): Promise
   lineup.live ??= lineup.channels.map((channel) => ({
     id: `${addonId}:${channel.id}`, addonId, name: channel.name, logo: channel.logo, poster: null,
     background: null, genres: [channel.genre], description: null, ...(channel.origin ? { country: channel.origin } : {}),
+    ...(channel.markets ? { markets: channel.markets } : {}),
   }));
   return lineup.live;
 }

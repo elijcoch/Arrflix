@@ -22,7 +22,7 @@ export function LiveTvPage({ profile, onProfileSaved }: { profile: Profile; onPr
   const prefs = profile.preferences;
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [playing, setPlaying] = useState<{ channel: LiveChannel; list: LiveChannel[] } | null>(null);
-  const guideKey = JSON.stringify([profile.id, prefs.liveLanguage, prefs.liveMinQuality, prefs.liveHiddenGenres, prefs.liveCountry, prefs.liveIncludeInternational]);
+  const guideKey = JSON.stringify([profile.id, prefs.liveLanguage, prefs.liveMinQuality, prefs.liveHiddenGenres, prefs.liveCountry, prefs.liveIncludeInternational, prefs.liveLocation]);
 
   return (
     <main id="main-content" tabIndex={-1} className="catalog-container page-top flex h-[calc(100dvh-var(--safe-top))] min-h-[22rem] flex-col pb-[calc(4rem+var(--safe-bottom))] md:pb-4">
@@ -77,9 +77,10 @@ function LiveSettingsDialog({ profile, onClose, onSaved }: {
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [genres, setGenres] = useState<string[]>([]);
-  const [draft, setDraft] = useState<Pick<PlaybackPreferences, 'liveLanguage' | 'liveMinQuality' | 'liveHiddenGenres' | 'liveCountry' | 'liveIncludeInternational'>>({
+  const [draft, setDraft] = useState<Pick<PlaybackPreferences, 'liveLanguage' | 'liveMinQuality' | 'liveHiddenGenres' | 'liveCountry' | 'liveIncludeInternational' | 'liveLocation'>>({
     liveCountry: profile.preferences.liveCountry,
     liveIncludeInternational: profile.preferences.liveIncludeInternational,
+    liveLocation: profile.preferences.liveLocation,
     liveLanguage: profile.preferences.liveLanguage,
     liveMinQuality: profile.preferences.liveMinQuality,
     liveHiddenGenres: profile.preferences.liveHiddenGenres,
@@ -119,6 +120,14 @@ function LiveSettingsDialog({ profile, onClose, onSaved }: {
       setSaving(false);
     }
   };
+  const location = draft.liveLocation ?? { city: '', region: '', postalCode: '' };
+  const setLocation = (field: keyof typeof location, value: string) => setDraft((current) => {
+    const next = { ...(current.liveLocation ?? { city: '', region: '', postalCode: '' }), [field]: value };
+    return { ...current, liveLocation: next.city.trim() || next.region.trim() || next.postalCode.trim() ? next : null };
+  });
+  const regionLabel = draft.liveCountry === 'us' ? 'State or territory' : draft.liveCountry === 'ca' ? 'Province or territory' : 'Region';
+  const postalLabel = draft.liveCountry === 'us' ? 'ZIP code' : 'Postal code';
+  const field = 'min-h-11 w-full rounded-md border border-white/15 bg-black/40 px-3 text-sm text-white placeholder:text-[#6E6E6E] focus:border-white focus:outline-none';
   const segment = (active: boolean) => `min-h-10 flex-1 rounded px-3 text-sm font-semibold transition ${active ? 'bg-white text-black' : 'text-[#E5E5E5] hover:bg-white/10'}`;
   return (
     <dialog
@@ -142,6 +151,12 @@ function LiveSettingsDialog({ profile, onClose, onSaved }: {
           >
             {Object.entries(LIVE_COUNTRIES).map(([code, name]) => <option key={code} value={code}>{name}</option>)}
           </select>
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            <input value={location.city} onChange={(event) => setLocation('city', event.target.value)} placeholder="City" aria-label="City" autoComplete="address-level2" maxLength={60} className={`${field} col-span-2`} />
+            <input value={location.region} onChange={(event) => setLocation('region', event.target.value)} placeholder={regionLabel} aria-label={regionLabel} autoComplete="address-level1" maxLength={60} className={field} />
+            <input value={location.postalCode} onChange={(event) => setLocation('postalCode', event.target.value)} placeholder={postalLabel} aria-label={postalLabel} autoComplete="postal-code" maxLength={12} className={field} />
+          </div>
+          <p className="mt-2 text-xs text-[#8C8C8C]">Optional. Your area’s local stations show first, marked Local, even without guide listings or below your minimum quality. Any one field is enough.</p>
           <label className="mt-3 flex items-start gap-3 text-sm text-white">
             <input
               type="checkbox"

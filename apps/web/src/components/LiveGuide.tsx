@@ -121,7 +121,10 @@ export function LiveGuide({ profileId, onPlay }: { profileId: string; onPlay(cha
                   className={`sticky left-0 z-10 flex items-center gap-2 border-r border-white/15 bg-[#242424] px-3 text-left text-sm font-semibold text-white hover:bg-[#343434] ${channelWidth}`}
                 >
                   {channel.logo ?? channel.poster ? <img src={channel.logo ?? channel.poster ?? ''} alt="" loading="lazy" className="h-8 w-8 shrink-0 object-contain sm:w-10" /> : <Tv className="h-5 w-5 shrink-0 text-white/55" aria-hidden="true" />}
-                  <span className="truncate">{channel.name}</span>
+                  <span className="min-w-0">
+                    <span className="block truncate">{channel.name}</span>
+                    {channel.local ? <span className="text-[11px] font-semibold uppercase tracking-wide text-[#46D369]">Local</span> : null}
+                  </span>
                 </button>
                 <div className="relative min-w-0 flex-1" style={{ backgroundImage: 'linear-gradient(to right, #FFFFFF15 1px, transparent 1px)', backgroundSize: `${100 / SLOT_COUNT}% 100%` }}>
                   {programmes.map((item) => {

@@ -1,5 +1,5 @@
 import {
-  liveMinHeight,
+  liveMinHeight, locationTerms,
   type LiveAddon, type LiveChannel, type LiveCheckStatus, type LiveLanguage, type LiveProgramme, type LiveRow, type LiveStream, type LiveStreamFormat,
   type PlaybackPreferences,
 } from '@arrflix/shared';
@@ -223,7 +223,14 @@ function toChannel(addonId: string, meta: MetaPreview): LiveChannel | null {
     genres: Array.isArray(genres) ? genres.filter((genre) => typeof genre === 'string').slice(0, 6) : [],
     description: typeof meta.description === 'string' ? meta.description.trim() || null : null,
     ...(typeof meta.country === 'string' && /^[a-z]{2}$/.test(meta.country) ? { country: meta.country } : {}),
+    ...markets(meta),
   };
+}
+
+function markets(meta: MetaPreview): { markets?: string[] } {
+  const raw = (meta as { markets?: unknown }).markets;
+  const list = Array.isArray(raw) ? raw.filter((value): value is string => typeof value === 'string' && value.length < 40).slice(0, 6).map((value) => value.toLowerCase()) : [];
+  return list.length ? { markets: list } : {};
 }
 
 function catalogUrl(manifestUrl: string, catalogId: string, extra?: { genre?: string; search?: string; date?: string; skip?: number }) {
@@ -483,20 +490,39 @@ async function loadQuality(env: AppBindings, ids: string[], language: LiveLangua
   return map;
 }
 
+/** Whether a channel is one of the viewer's local stations (their profile has a location in its market). */
+export function isLocalChannel(channel: Pick<LiveChannel, 'markets'>, prefs: PlaybackPreferences): boolean {
+  if (!channel.markets?.length || !prefs.liveLocation) return false;
+  const here = new Set(locationTerms(prefs.liveCountry, prefs.liveLocation));
+  return channel.markets.some((market) => here.has(market));
+}
+
+/**
+ * Preferences for one channel: local stations skip the minimum quality, since most stream
+ * below 1080p (Pluto TV's CBS News stations top out at 720p) and the viewer asked for their area.
+ */
+export function channelPreferences(channel: Pick<LiveChannel, 'markets' | 'local'>, prefs: PlaybackPreferences): PlaybackPreferences {
+  return prefs.liveMinQuality !== 'any' && (channel.local || isLocalChannel(channel, prefs)) ? { ...prefs, liveMinQuality: 'any' } : prefs;
+}
+
 /** Drop channels the profile doesn't want (language, hidden categories, too low quality) and tag the rest. */
 export function applyLivePreferences(channels: LiveChannel[], prefs: PlaybackPreferences, quality: Map<string, ChannelQuality>): LiveChannel[] {
   const hidden = new Set(prefs.liveHiddenGenres.map((genre) => genre.toLowerCase()));
   const minHeight = liveMinHeight(prefs.liveMinQuality);
-  return channels.flatMap((channel) => {
+  const here = new Set(locationTerms(prefs.liveCountry, prefs.liveLocation));
+  const kept = channels.flatMap((channel) => {
     if (prefs.liveLanguage !== 'all' && isSpanishChannel(channel) !== (prefs.liveLanguage === 'es')) return [];
     // Another country's channel in this lineup (CBC News in the US) only when asked for.
     if (channel.country && channel.country !== prefs.liveCountry && !prefs.liveIncludeInternational) return [];
     if (channel.genres.length && channel.genres.every((genre) => hidden.has(genre.toLowerCase()))) return [];
+    const local = here.size > 0 && Boolean(channel.markets?.some((market) => here.has(market)));
     const summary = quality.get(channel.id);
-    const status = qualityStatus(summary, minHeight);
+    const status = qualityStatus(summary, local ? 0 : minHeight);
     if (status === 'below') return [];
-    return [{ ...channel, quality: status === 'ok' && summary && summary.best > 0 ? summary.best : null }];
+    return [{ ...channel, quality: status === 'ok' && summary && summary.best > 0 ? summary.best : null, ...(local ? { local } : {}) }];
   });
+  // With a location set, the viewer's local stations come first (sort is stable, so the rest keep their order).
+  return here.size ? kept.sort((a, b) => Number(Boolean(b.local)) - Number(Boolean(a.local))) : kept;
 }
 
 /**
@@ -912,6 +938,7 @@ export async function liveResolve(env: AppBindings, channelId: string, prefs: Pl
   const channel = toChannel(addon.id, { ...(metaPayload?.meta ?? {}), id: metaId })
     ?? toChannel(addon.id, { id: metaId, name: metaId });
   if (!channel) throw new LiveError('Unknown channel.', 404);
+  prefs = channelPreferences(channel, prefs);
   const language = prefs.liveLanguage;
   const list = streamsForLanguage(all, language);
   const measured = await measureStreams(env, list, { left: RESOLVE_PROBE_BUDGET });

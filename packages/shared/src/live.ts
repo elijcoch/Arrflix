@@ -24,6 +24,10 @@ export interface LiveChannel {
   quality?: number | null;
   /** Country the channel comes from, when it isn't the lineup's own (e.g. "ca" for CBC News in the US). */
   country?: string;
+  /** Local station: the cities/states it serves (lowercase), e.g. ["charlotte", "north carolina"]. */
+  markets?: string[];
+  /** Serves the viewer's area (set when the profile has a location). */
+  local?: boolean;
 }
 
 export interface LiveRow {

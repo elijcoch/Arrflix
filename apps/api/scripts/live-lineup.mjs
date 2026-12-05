@@ -68,6 +68,63 @@ const ORIGINS = [
   ['ie', /\bRT[EÉ]\b/i],
 ];
 
+// Local stations' markets. US: metro areas and states; Canada: cities and provinces.
+const US_METROS = {
+  'new york': 'NY', 'long island': 'NY', 'westchester': 'NY', 'hudson valley': 'NY', 'buffalo': 'NY', 'albany': 'NY', 'rochester': 'NY', 'syracuse': 'NY',
+  'los angeles': 'CA', 'san francisco': 'CA', 'bay area': 'CA', 'sacramento': 'CA', 'san diego': 'CA', 'fresno': 'CA',
+  'chicago': 'IL', 'philadelphia': 'PA', 'pittsburgh': 'PA', 'dallas': 'TX', 'fort worth': 'TX', 'houston': 'TX', 'san antonio': 'TX', 'austin': 'TX',
+  'atlanta': 'GA', 'washington dc': 'DC', 'boston': 'MA', 'phoenix': 'AZ', 'tucson': 'AZ', 'seattle': 'WA', 'spokane': 'WA',
+  'tampa': 'FL', 'orlando': 'FL', 'miami': 'FL', 'jacksonville': 'FL', 'detroit': 'MI', 'minneapolis': 'MN', 'denver': 'CO',
+  'cleveland': 'OH', 'columbus': 'OH', 'cincinnati': 'OH', 'dayton': 'OH', 'charlotte': 'NC', 'raleigh': 'NC', 'portland': 'OR',
+  'st. louis': 'MO', 'kansas city': 'MO', 'indianapolis': 'IN', 'nashville': 'TN', 'memphis': 'TN', 'knoxville': 'TN', 'baltimore': 'MD',
+  'salt lake city': 'UT', 'milwaukee': 'WI', 'madison': 'WI', 'green bay': 'WI', 'las vegas': 'NV', 'oklahoma city': 'OK', 'tulsa': 'OK',
+  'albuquerque': 'NM', 'louisville': 'KY', 'new orleans': 'LA', 'richmond': 'VA', 'norfolk': 'VA', 'hartford': 'CT', 'birmingham': 'AL',
+  'greenville': 'SC', 'honolulu': 'HI', 'boise': 'ID', 'omaha': 'NE', 'little rock': 'AR', 'des moines': 'IA', 'providence': 'RI',
+  'wichita': 'KS', 'anchorage': 'AK',
+};
+// Stations known only by call letters in their names.
+const CALL_SIGNS = { WSOC: 'charlotte', WCNC: 'charlotte', WBTV: 'charlotte', WSMV: 'nashville', WPIX: 'new york', KTLA: 'los angeles', KIRO: 'seattle', KPTV: 'portland', WGN: 'chicago' };
+const CA_CITIES = {
+  calgary: 'AB', edmonton: 'AB', vancouver: 'BC', winnipeg: 'MB', toronto: 'ON', ottawa: 'ON', hamilton: 'ON', windsor: 'ON', london: 'ON',
+  sudbury: 'ON', 'thunder bay': 'ON', 'kitchener-waterloo': 'ON', montreal: 'QC', 'quebec city': 'QC', halifax: 'NS', regina: 'SK', saskatoon: 'SK',
+};
+const US_STATE_NAMES = {
+  AL: 'alabama', AK: 'alaska', AZ: 'arizona', AR: 'arkansas', CA: 'california', CO: 'colorado', CT: 'connecticut', DE: 'delaware', DC: 'district of columbia',
+  FL: 'florida', GA: 'georgia', HI: 'hawaii', ID: 'idaho', IL: 'illinois', IN: 'indiana', IA: 'iowa', KS: 'kansas', KY: 'kentucky', LA: 'louisiana',
+  ME: 'maine', MD: 'maryland', MA: 'massachusetts', MI: 'michigan', MN: 'minnesota', MS: 'mississippi', MO: 'missouri', MT: 'montana', NE: 'nebraska',
+  NV: 'nevada', NH: 'new hampshire', NJ: 'new jersey', NM: 'new mexico', NY: 'new york', NC: 'north carolina', ND: 'north dakota', OH: 'ohio',
+  OK: 'oklahoma', OR: 'oregon', PA: 'pennsylvania', RI: 'rhode island', SC: 'south carolina', SD: 'south dakota', TN: 'tennessee', TX: 'texas',
+  UT: 'utah', VT: 'vermont', VA: 'virginia', WA: 'washington', WV: 'west virginia', WI: 'wisconsin', WY: 'wyoming', PR: 'puerto rico',
+};
+const CA_PROVINCE_NAMES = {
+  AB: 'alberta', BC: 'british columbia', MB: 'manitoba', NB: 'new brunswick', NL: 'newfoundland and labrador', NS: 'nova scotia',
+  NT: 'northwest territories', NU: 'nunavut', ON: 'ontario', PE: 'prince edward island', QC: 'quebec', SK: 'saskatchewan', YT: 'yukon',
+};
+
+/**
+ * The area a local news or sports channel serves, as lowercase city and state/province names
+ * (["charlotte", "north carolina"]). National channels have none.
+ */
+function marketsFor(name, region) {
+  if (region !== 'us' && region !== 'ca') return [];
+  const lower = name.toLowerCase();
+  const has = (term) => new RegExp(`(?:^|[^a-z])${term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-z])`).test(lower);
+  const out = new Set();
+  const cities = region === 'us' ? US_METROS : CA_CITIES;
+  const states = region === 'us' ? US_STATE_NAMES : CA_PROVINCE_NAMES;
+  for (const [city, state] of Object.entries(cities)) if (has(city)) { out.add(city); out.add(states[state]); }
+  if (region === 'us') {
+    for (const [sign, city] of Object.entries(CALL_SIGNS)) if (new RegExp(`\\b${sign}\\b`).test(name)) { out.add(city); out.add(states[US_METROS[city]]); }
+    // "Washington" alone is the state; the capital is named "Washington DC" or "D.C.".
+    if (/washington,? d\.?c\b/i.test(name)) { out.add('washington dc'); out.add('district of columbia'); }
+  }
+  for (const state of Object.values(states)) {
+    if (state === 'washington' && /washington,? d\.?c\b/i.test(name)) continue;
+    if (has(state)) out.add(state);
+  }
+  return [...out];
+}
+
 function originFor(name, region) {
   for (const [country, pattern] of ORIGINS) if (pattern.test(name)) return country === region ? null : country;
   return null;
@@ -187,7 +244,9 @@ function mergeChannels(entries, region) {
       // Only news is tagged: another country's news is what feels foreign (CBC News in the US),
       // while BBC Studios' US entertainment channels are made for the US.
       const origin = channel.genre === 'News' ? originFor(channel.name, region) : null;
-      return { id, ...rest, ...(origin ? { origin } : {}) };
+      // Local news and sports only: an entertainment channel named "Walker, Texas Ranger" isn't local.
+      const markets = !origin && (channel.genre === 'News' || channel.genre === 'Sports') ? marketsFor(channel.name, region) : [];
+      return { id, ...rest, ...(origin ? { origin } : {}), ...(markets.length ? { markets } : {}) };
     });
 }
 

@@ -131,7 +131,9 @@ Live TV has two built-in sources:
   including cable networks. English profiles only get its US and English-language feeds.
 
 More Stremio addons with `tv` catalogs can be added under Admin → Live TV, along with an XMLTV
-guide feed. Each profile picks channel language, minimum quality and categories in Live TV settings.
+guide feed. Each profile picks its country, channel language, minimum quality and categories in
+Live TV settings, and can add a city, state/province or ZIP/postal code: matching local news
+stations (US and Canada) are listed first and marked Local.
 
 ## Reaching a local media server
 

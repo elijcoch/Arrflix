@@ -5,7 +5,7 @@ import {
 import { SaxesParser } from 'saxes';
 import { getEdgeCache, setEdgeCache } from './edgeCache';
 import { EPG_PW_US_CHANNELS } from './epgPwUsChannels';
-import { addonGuide, guideStreamHeight, LiveError, liveGuideLineup, liveHttpUrl } from './live';
+import { addonGuide, channelPreferences, guideStreamHeight, LiveError, liveGuideLineup, liveHttpUrl } from './live';
 import { fastHasListings, fastLineup, fastListings, fastRegionOf, isFastAddonId } from './liveFast';
 import type { AppBindings } from '../types';
 
@@ -325,10 +325,11 @@ export async function liveGuide(env: AppBindings, prefs: PlaybackPreferences, qu
     const fast = isFastAddonId(channel.addonId) && !programmes.length && fastHasListings(rawId, fastRegion) ? rawId : undefined;
     const epgPwId = epgPw && !programmes.length && !fast && Object.hasOwn(EPG_PW_US_CHANNELS, name) ? EPG_PW_US_CHANNELS[name] : undefined;
     const listed = Boolean(programmes.length || epgPwId || fast);
-    // The guide lists channels that have listings; a search also finds the rest.
-    return listed || term ? [{ channel, programmes, epgPwId, fast, listed }] : [];
+    // The guide lists channels that have listings; a search also finds the rest, and the
+    // viewer's local stations always show (most local news has no published schedule).
+    return listed || term || channel.local ? [{ channel, programmes, epgPwId, fast, listed }] : [];
   })
-    .sort((a, b) => Number(b.listed) - Number(a.listed));
+    .sort((a, b) => Number(Boolean(b.channel.local)) - Number(Boolean(a.channel.local)) || Number(b.listed) - Number(a.listed));
   const pageCount = Math.max(1, Math.ceil(candidates.length / BATCH_SIZE));
   const requestedPage = Number(query.page);
   const page = Math.min(pageCount - 1, Number.isSafeInteger(requestedPage) ? Math.max(0, requestedPage) : 0);
@@ -346,11 +347,11 @@ export async function liveGuide(env: AppBindings, prefs: PlaybackPreferences, qu
     const unique = new Map(programmes.map((item) => [`${item.startsAt}:${item.endsAt}:${item.title}`, item]));
     const listed = [...unique.values()].sort((a, b) => a.startsAt - b.startsAt).slice(0, 32);
     // No listings came back: only a search shows the channel (as a "Live programming" block).
-    if (!listed.length && !term) return null;
+    if (!listed.length && !term && !channel.local) return null;
     const [first, ...rest] = listed.length ? listed : [{ id: `live:${startsAt}`, title: NO_LISTINGS_TITLE, startsAt, endsAt, noListings: true }];
     const addon = addons.find(({ id }) => id === channel.addonId);
     if (!first || !addon) return null;
-    const height = await guideStreamHeight(addon, channel.id, prefs, ctx).catch(() => null);
+    const height = await guideStreamHeight(addon, channel.id, channelPreferences(channel, prefs), ctx).catch(() => null);
     return height === null ? null : { channel: { ...channel, quality: height || null }, programmes: [first, ...rest] };
   }));
   const rows = checked.filter((row) => row !== null);

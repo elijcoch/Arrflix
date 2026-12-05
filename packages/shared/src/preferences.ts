@@ -60,6 +60,15 @@ export interface PlaybackPreferences {
   liveCountry: string;
   /** Live TV: also show other countries' channels a lineup carries (e.g. CBC or BBC News in the US). */
   liveIncludeInternational: boolean;
+  /** Live TV: the viewer's area, so local stations come first and other cities' local news is left out. */
+  liveLocation: LiveLocation | null;
+}
+
+export interface LiveLocation {
+  city: string;
+  /** State, province, territory or region. */
+  region: string;
+  postalCode: string;
 }
 
 export const QUALITY_TIERS: QualityTier[] = ['2160p', '1080p', '720p', '480p'];
@@ -80,6 +89,7 @@ export const DEFAULT_PLAYBACK_PREFERENCES: PlaybackPreferences = {
   liveHiddenGenres: [],
   liveCountry: 'us',
   liveIncludeInternational: false,
+  liveLocation: null,
 };
 
 /** Languages offered in preference pickers (ISO 639-1 → English name). */
@@ -99,6 +109,14 @@ function languageList(value: unknown, fallback: string[]): string[] {
   if (!Array.isArray(value)) return fallback;
   const list = [...new Set(value.filter(isLanguageCode))].slice(0, 5);
   return list.length > 0 ? list : fallback;
+}
+
+function normalizeLiveLocation(raw: unknown): LiveLocation | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const value = raw as Record<string, unknown>;
+  const text = (field: unknown, max: number) => (typeof field === 'string' ? field.replace(/\s+/g, ' ').trim().slice(0, max) : '');
+  const location = { city: text(value.city, 60), region: text(value.region, 60), postalCode: text(value.postalCode, 12) };
+  return location.city || location.region || location.postalCode ? location : null;
 }
 
 /** Coerce stored or user-supplied JSON into valid preferences, filling gaps with defaults. */
@@ -135,6 +153,7 @@ export function normalizePlaybackPreferences(raw: unknown): PlaybackPreferences 
       : [],
     liveCountry: typeof input.liveCountry === 'string' && input.liveCountry in LIVE_COUNTRIES ? input.liveCountry : d.liveCountry,
     liveIncludeInternational: typeof input.liveIncludeInternational === 'boolean' ? input.liveIncludeInternational : d.liveIncludeInternational,
+    liveLocation: normalizeLiveLocation(input.liveLocation),
   };
 }
 

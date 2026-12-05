@@ -1,7 +1,7 @@
 import { LIVE_COUNTRIES, type LiveChannel, type LiveLanguage, type LiveMinQuality, type PlaybackPreferences } from '@arrflix/shared';
 import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LiveGuide } from '../../components/LiveGuide';
 import { Button, Icon, IconButton, Screen, colors, tap, text } from '../../components/ui';
@@ -41,7 +41,7 @@ export default function LiveScreen() {
       </View>
 
       <LiveGuide
-        key={profile ? JSON.stringify([profile.preferences.liveCountry, profile.preferences.liveIncludeInternational, profile.preferences.liveLanguage, profile.preferences.liveMinQuality, profile.preferences.liveHiddenGenres]) : 'guide'}
+        key={profile ? JSON.stringify([profile.preferences.liveCountry, profile.preferences.liveIncludeInternational, profile.preferences.liveLocation, profile.preferences.liveLanguage, profile.preferences.liveMinQuality, profile.preferences.liveHiddenGenres]) : 'guide'}
         onPlay={play}
       />
 
@@ -70,6 +70,7 @@ function LiveSettings({ preferences, profileId, close }: {
   const [genres, setGenres] = useState<string[]>([]);
   const [country, setCountry] = useState(preferences.liveCountry);
   const [international, setInternational] = useState(preferences.liveIncludeInternational);
+  const [location, setLocation] = useState(preferences.liveLocation ?? { city: '', region: '', postalCode: '' });
   const [language, setLanguage] = useState(preferences.liveLanguage);
   const [minQuality, setMinQuality] = useState(preferences.liveMinQuality);
   const [hidden, setHidden] = useState(preferences.liveHiddenGenres);
@@ -89,7 +90,9 @@ function LiveSettings({ preferences, profileId, close }: {
     setSaving(true);
     setError('');
     try {
-      const { profile } = await api.updatePreferences(profileId, { liveCountry: country, liveIncludeInternational: international, liveLanguage: language, liveMinQuality: minQuality, liveHiddenGenres: hidden });
+      const { profile } = await api.updatePreferences(profileId, {
+        liveCountry: country, liveIncludeInternational: international,
+        liveLocation: location.city.trim() || location.region.trim() || location.postalCode.trim() ? location : null, liveLanguage: language, liveMinQuality: minQuality, liveHiddenGenres: hidden });
       updateProfile(profile);
       close();
     } catch (failure) {
@@ -122,6 +125,26 @@ function LiveSettings({ preferences, profileId, close }: {
                 </Pressable>
               ))}
             </ScrollView>
+            <TextInput
+              value={location.city} onChangeText={(city) => setLocation((value) => ({ ...value, city }))}
+              placeholder="City (optional)" placeholderTextColor={colors.muted} accessibilityLabel="City"
+              autoComplete="postal-address-locality" maxLength={60} style={styles.input}
+            />
+            <View style={styles.inputRow}>
+              <TextInput
+                value={location.region} onChangeText={(region) => setLocation((value) => ({ ...value, region }))}
+                placeholder={country === 'us' ? 'State' : country === 'ca' ? 'Province' : 'Region'} placeholderTextColor={colors.muted}
+                accessibilityLabel={country === 'us' ? 'State or territory' : country === 'ca' ? 'Province or territory' : 'Region'}
+                autoComplete="postal-address-region" maxLength={60} style={[styles.input, styles.flex]}
+              />
+              <TextInput
+                value={location.postalCode} onChangeText={(postalCode) => setLocation((value) => ({ ...value, postalCode }))}
+                placeholder={country === 'us' ? 'ZIP code' : 'Postal code'} placeholderTextColor={colors.muted}
+                accessibilityLabel={country === 'us' ? 'ZIP code' : 'Postal code'} autoCapitalize="characters"
+                keyboardType={country === 'us' ? 'number-pad' : 'default'} autoComplete="postal-code" maxLength={12} style={[styles.input, styles.flex]}
+              />
+            </View>
+            <Text style={styles.hint}>Your area’s local stations show first, marked Local, even without guide listings or below your minimum quality.</Text>
             <Pressable
               accessibilityRole="switch"
               accessibilityState={{ checked: international }}
@@ -223,5 +246,7 @@ const styles = StyleSheet.create({
   chipLabelOn: { color: colors.background },
   sheetFooter: { flexDirection: 'row', gap: 10, paddingHorizontal: 18, paddingVertical: 12, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
   flex: { flex: 1 },
+  input: { minHeight: 46, borderRadius: 8, borderWidth: 1, borderColor: '#FFFFFF33', backgroundColor: '#0000004D', color: colors.white, fontSize: 15, paddingHorizontal: 12 },
+  inputRow: { flexDirection: 'row', gap: 8 },
   toggleRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8 },
 });

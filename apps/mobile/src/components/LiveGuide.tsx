@@ -124,7 +124,10 @@ export function LiveGuide({ onPlay }: { onPlay(channel: LiveChannel, list: LiveC
                     <Pressable key={channel.id} accessibilityRole="button" accessibilityLabel={`Watch ${channel.name} live`}
                       onPress={() => onPlay(channel, lineup)} style={({ pressed }) => [styles.channel, pressed && styles.pressed]}>
                       {logo ? <Image source={{ uri: logo }} contentFit="contain" style={styles.logo} /> : <Icon name="tv-outline" size={18} color={colors.muted} />}
-                      <Text numberOfLines={2} style={styles.channelName}>{channel.name}</Text>
+                      <View style={styles.channelText}>
+                        <Text numberOfLines={channel.local ? 1 : 2} style={styles.channelName}>{channel.name}</Text>
+                        {channel.local ? <Text style={styles.localTag}>LOCAL</Text> : null}
+                      </View>
                     </Pressable>
                   );
                 })}
@@ -198,7 +201,9 @@ const styles = StyleSheet.create({
   channel: { height: ROW_HEIGHT, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 6, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
   pressed: { opacity: 0.65 },
   logo: { width: 30, height: 24 },
-  channelName: { color: colors.white, flex: 1, fontSize: 12, fontWeight: '600' },
+  channelName: { color: colors.white, fontSize: 12, fontWeight: '600' },
+  channelText: { flex: 1, minWidth: 0 },
+  localTag: { color: '#46D369', fontSize: 10, fontWeight: '800', letterSpacing: 0.5 },
   timeline: { backgroundColor: colors.panel },
   slots: { flexDirection: 'row', height: 37 },
   slot: { color: colors.muted, fontSize: 11, fontWeight: '700', paddingTop: 10, paddingLeft: 8, borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: colors.border },
