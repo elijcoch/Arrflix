@@ -26,10 +26,15 @@ describe('Free US TV', () => {
     const channels = [
       { id: 'cbs-news-24-7', data: { name: 'CBS News 24/7', logo: 'https://img.test/cbs.png', description: null, genre: 'News', sources: [['pluto', 'plutoCbs1'], ['samsung', 'USBA300012345']] } },
       { id: 'cine-latino', data: { name: 'Cine Latino', logo: null, description: null, genre: 'Latino', sources: [['plex', 'plexCine1', 'grid1']] } },
+      { id: 'cbc-news', data: { name: 'CBC News', logo: null, description: null, genre: 'News', origin: 'ca', sources: [['samsung', 'USBC000000CBC']] } },
+      { id: 'ca.ctv-news', region: 'ca', data: { name: 'CTV News', logo: null, description: null, genre: 'News', sources: [['samsung', 'CABC000000CTV']] } },
     ];
     for (const [position, channel] of channels.entries()) {
-      await env.DB.prepare('INSERT INTO live_fast_channels (id, position, data) VALUES (?, ?, ?)').bind(channel.id, position, JSON.stringify(channel.data)).run();
+      await env.DB.prepare('INSERT INTO live_fast_channels (id, position, data, region) VALUES (?, ?, ?, ?)')
+        .bind(channel.id, position, JSON.stringify(channel.data), channel.region ?? 'us').run();
     }
+    await env.DB.prepare('INSERT INTO live_fast_channels (id, position, data, region) VALUES (?, -1, ?, ?)')
+      .bind('ca._headers', JSON.stringify({ plex: '192.206.151.131' }), 'ca').run();
     await env.DB.prepare('INSERT OR REPLACE INTO live_fast_meta (id, generated_at) VALUES (1, ?)').bind(1_700_000_000).run();
     clearFastLineupCache();
   });
@@ -41,6 +46,22 @@ describe('Free US TV', () => {
     expect(fast.map((row) => row.title)).toEqual(['News']);
     expect(fast[0]!.channels.map((channel) => channel.id)).toEqual(['fastus:cbs-news-24-7']);
     expect(home.genres).toEqual(expect.arrayContaining(['News', 'Latino']));
+  });
+
+  it('shows the profile’s country and hides other countries’ news unless asked', async () => {
+    const id = profileHeaders['X-Profile-Id'];
+    const names = async () => (await (await call('/api/live/home', { headers: profileHeaders })).json<LiveHomeResponse>())
+      .rows.flatMap((row) => row.channels.map((channel) => channel.name));
+    // US lineup: CBC News (Canadian) is left out by default.
+    expect(await names()).toEqual(['CBS News 24/7']);
+    await call(`/api/profiles/${id}`, { method: 'PATCH', headers: profileHeaders, body: JSON.stringify({ preferences: { liveIncludeInternational: true } }) });
+    expect(await names()).toEqual(['CBS News 24/7', 'CBC News']);
+    // Canada's lineup instead of the US one.
+    await call(`/api/profiles/${id}`, { method: 'PATCH', headers: profileHeaders, body: JSON.stringify({ preferences: { liveCountry: 'ca', liveIncludeInternational: false } }) });
+    const home = await (await call('/api/live/home', { headers: profileHeaders })).json<LiveHomeResponse>();
+    expect(home.rows.map((row) => row.addonName)).toEqual(['Free TV · Canada']);
+    expect(home.rows.flatMap((row) => row.channels.map((channel) => channel.id))).toEqual(['fastca:ca.ctv-news']);
+    await call(`/api/profiles/${id}`, { method: 'PATCH', headers: profileHeaders, body: JSON.stringify({ preferences: { liveCountry: 'us' } }) });
   });
 
   it('plays through the relay, starting a fresh Pluto session for every playback', async () => {

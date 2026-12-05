@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /**
- * Builds the "Free US TV" lineup: the US channels of Samsung TV Plus, Plex, The Roku Channel and
- * Pluto TV (free, ad-supported services), merged so a channel carried by several services becomes
- * one channel with several streams, sorted into categories, and stored in D1.
+ * Builds the free live TV lineups: for each country, the channels Samsung TV Plus, Plex, The Roku
+ * Channel (US) and Pluto TV offer there (free, ad-supported services), merged so a channel carried
+ * by several services becomes one channel with several streams, sorted into categories, tagged
+ * with their home country when it isn't this one (CBC News in the US lineup), and stored in D1.
  *
  * Channel data comes from Matt Huisman's i.mjh.nz project, which publishes each service's lineup.
  * It's processed here (not in the Worker) because the files are a few MB of JSON, more than a
@@ -32,7 +33,7 @@ const SERVICE_ORDER = ['samsung', 'roku', 'plex', 'pluto'];
 // services without groups, channel names.
 const GENRES = [
   ['Latino', /latino|espa[nñ]ol|spanish|en espa|novelas|telemundo|univision|vix\b|pel[ií]culas|f[uú]tbol|noticias|deportes|\bcine\b|\btelevisa|\bazteca|\bestrella\b/i],
-  ['News', /news|opinion|weather|noticias|politic/i],
+  ['News', /news|opinion|weather|noticias|politic|france 24|al jazeera|\bdw\b|\bcgtn\b|nhk world|trt world|\bwion\b|\bndtv\b|tv5\s?monde info/i],
   ['Sports', /sport|basketball|football|soccer|poker|golf|racing|fight|wrestl|\bmma\b|\bufc\b|boxing|outdoor|fishing|hunting|motor|nfl|nba|nhl|mlb|pfl/i],
   ['Kids', /kid|famil|cartoon|toon|anime|junior|baby|animation/i],
   ['Music', /music|karaoke|concert|hits\b|radio|stingray|xite|vevo/i],
@@ -47,6 +48,30 @@ const GENRES = [
 ];
 
 const CATEGORY_ORDER = ['News', 'Sports', 'Movies', 'Entertainment', 'Drama', 'Comedy', 'Crime', 'Reality', 'Classic TV', 'Documentaries', 'Lifestyle', 'Kids', 'Music', 'Latino'];
+
+// Channels from another country that lineups carry (news networks mostly), by name.
+const ORIGINS = [
+  ['ca', /\bCBC\b|\bCTV\b|Global News|CityNews|Radio-Canada|\bTVA\b|\bCPAC\b/i],
+  ['gb', /\bBBC\b|Sky News(?! Australia)|GB News|\bITV\b|Channel 4|TalkTV|Times Radio|\bSTV\b/i],
+  ['au', /ABC Australia|Sky News Australia|9News|7NEWS|10 News First|\bSBS\b|ABC News Australia/i],
+  ['nz', /\bTVNZ\b|\bRNZ\b|Newshub/i],
+  ['de', /\bDW\b|Deutsche Welle|\bWELT\b|\bn-tv\b|\bZDF\b|\bARD\b/i],
+  ['fr', /France 24|TV5\s?Monde|\bBFM/i],
+  ['eu', /Euronews/i],
+  ['in', /\bWION\b|\bNDTV\b|Republic (TV|World)|Aaj Tak|Times Now|India Today/i],
+  ['qa', /Al Jazeera/i],
+  ['jp', /\bNHK\b/i],
+  ['cn', /\bCGTN\b/i],
+  ['tr', /\bTRT\b/i],
+  ['kr', /Arirang|KBS World/i],
+  ['il', /\bi24\b/i],
+  ['ie', /\bRT[EÉ]\b/i],
+];
+
+function originFor(name, region) {
+  for (const [country, pattern] of ORIGINS) if (pattern.test(name)) return country === region ? null : country;
+  return null;
+}
 
 function genreFor(...labels) {
   const text = labels.filter(Boolean).join(' ');
@@ -72,28 +97,56 @@ async function fetchJson(url) {
   return JSON.parse((bytes[0] === 0x1f && bytes[1] === 0x8b ? gunzipSync(bytes) : bytes).toString('utf8'));
 }
 
-/** Each service's US channels as { service, id, name, logo, description, group, number, extra }. */
-async function serviceChannels() {
+/** Every service's data, fetched once. */
+async function serviceData() {
   const [samsung, plex, pluto, roku] = await Promise.all(Object.values(SOURCES).map((url) => fetchJson(url)));
+  return { samsung, plex, pluto, roku };
+}
+
+/** The countries any service has a lineup for. */
+function serviceRegions({ samsung, plex, pluto }) {
+  const regions = new Set(['us', ...Object.keys(samsung?.regions ?? {}), ...Object.keys(pluto?.regions ?? {})]);
+  for (const ch of Object.values(plex?.channels ?? {})) for (const region of ch.regions ?? []) regions.add(region);
+  return [...regions].filter((region) => /^[a-z]{2}$/.test(region)).sort();
+}
+
+/** One country's channels as { service, id, name, logo, description, group, number, extra }. */
+function serviceChannels({ samsung, plex, pluto, roku }, region) {
   const out = [];
-  for (const [id, ch] of Object.entries(samsung?.regions?.us?.channels ?? {})) {
+  for (const [id, ch] of Object.entries(samsung?.regions?.[region]?.channels ?? {})) {
     out.push({ service: 'samsung', id, name: ch.name, logo: ch.logo, description: ch.description, group: ch.group, number: ch.chno });
   }
   for (const [id, ch] of Object.entries(plex?.channels ?? {})) {
-    if (!Array.isArray(ch.regions) || !ch.regions.includes('us') || !ch.grid_key) continue;
+    if (!Array.isArray(ch.regions) || !ch.regions.includes(region) || !ch.grid_key) continue;
     out.push({ service: 'plex', id, name: ch.name, logo: ch.logo, description: ch.description, group: ch.group ?? ch.genre, number: ch.chno, extra: ch.grid_key });
   }
-  for (const [id, ch] of Object.entries(pluto?.regions?.us?.channels ?? {})) {
+  for (const [id, ch] of Object.entries(pluto?.regions?.[region]?.channels ?? {})) {
     out.push({ service: 'pluto', id, name: ch.name, logo: ch.logo, description: ch.description, group: ch.group, number: ch.chno });
   }
-  for (const [id, ch] of Object.entries(roku?.channels ?? {})) {
-    out.push({ service: 'roku', id, name: ch.name, logo: ch.logo, description: ch.description, group: ch.group ?? (Array.isArray(ch.groups) ? ch.groups[0] : undefined), number: ch.chno });
+  if (region === 'us') {
+    for (const [id, ch] of Object.entries(roku?.channels ?? {})) {
+      out.push({ service: 'roku', id, name: ch.name, logo: ch.logo, description: ch.description, group: ch.group ?? (Array.isArray(ch.groups) ? ch.groups[0] : undefined), number: ch.chno });
+    }
   }
   return out.filter((ch) => typeof ch.name === 'string' && ch.name.trim() && /^[\w-]{3,80}$/.test(ch.id));
 }
 
+/** Request headers Plex and Pluto TV need to serve a country's feeds (from the same data). */
+function regionHeaders({ plex, pluto }, region) {
+  const pick = (headers) => {
+    const value = headers && (headers['X-Forwarded-For'] ?? headers['x-forwarded-for']);
+    return typeof value === 'string' && /^[\d.]+$/.test(value) ? value : undefined;
+  };
+  const out = {};
+  const plexIp = pick(plex?.regions?.[region]?.headers);
+  const plutoIp = pick(pluto?.regions?.[region]?.headers);
+  if (plexIp) out.plex = plexIp;
+  if (plutoIp) out.pluto = plutoIp;
+  return out;
+}
+
 /** One channel per name; each service that carries it becomes one of its streams. */
-function mergeChannels(entries) {
+function mergeChannels(entries, region) {
   const byName = new Map();
   for (const entry of entries.sort((a, b) => SERVICE_ORDER.indexOf(a.service) - SERVICE_ORDER.indexOf(b.service))) {
     const key = nameKey(entry.name);
@@ -131,7 +184,10 @@ function mergeChannels(entries) {
       for (let n = 2; used.has(id); n++) id = `${slug(channel.name)}-${n}`;
       used.add(id);
       const { groupGuess: _, ...rest } = channel;
-      return { id, ...rest };
+      // Only news is tagged: another country's news is what feels foreign (CBC News in the US),
+      // while BBC Studios' US entertainment channels are made for the US.
+      const origin = channel.genre === 'News' ? originFor(channel.name, region) : null;
+      return { id, ...rest, ...(origin ? { origin } : {}) };
     });
 }
 
@@ -140,19 +196,28 @@ const sql = (value) => (value === null || value === undefined ? 'NULL' : `'${Str
 async function main() {
   const local = process.argv.includes('--local');
   const dry = process.argv.includes('--dry-run');
-  const channels = mergeChannels(await serviceChannels());
-  if (channels.length < 100) throw new Error(`Only ${channels.length} channels found; keeping the current lineup.`);
-  const genres = [...new Set(channels.map((channel) => channel.genre))];
-  const services = channels.flatMap((channel) => channel.sources.map(([service]) => service));
-  console.log(`Free US TV: ${channels.length} channels (${SERVICE_ORDER.map((s) => `${s} ${services.filter((x) => x === s).length}`).join(', ')}).`);
-  console.log(`Categories: ${genres.map((g) => `${g} ${channels.filter((c) => c.genre === g).length}`).join(', ')}`);
-  if (dry) return;
-
+  const data = await serviceData();
   const lines = ['DELETE FROM live_fast_channels;'];
-  channels.forEach((channel, position) => {
-    const { id, ...data } = channel;
-    lines.push(`INSERT INTO live_fast_channels (id, position, data) VALUES (${sql(id)}, ${position}, ${sql(JSON.stringify(data))});`);
-  });
+  let total = 0;
+  for (const region of serviceRegions(data)) {
+    const channels = mergeChannels(serviceChannels(data, region), region);
+    if (region === 'us' && channels.length < 100) throw new Error(`Only ${channels.length} US channels found; keeping the current lineup.`);
+    if (!channels.length) continue;
+    total += channels.length;
+    const services = channels.flatMap((channel) => channel.sources.map(([service]) => service));
+    console.log(`${region}: ${channels.length} channels (${SERVICE_ORDER.filter((s) => services.includes(s)).map((s) => `${s} ${services.filter((x) => x === s).length}`).join(', ')}), ${channels.filter((c) => c.origin).length} international`);
+    // US channel IDs stay unprefixed so existing links keep working.
+    const prefix = region === 'us' ? '' : `${region}.`;
+    lines.push(`INSERT INTO live_fast_channels (id, position, data, region) VALUES (${sql(`${prefix}_headers`)}, -1, ${sql(JSON.stringify(regionHeaders(data, region)))}, ${sql(region)});`);
+    channels.forEach((channel, position) => {
+      const { id, ...rest } = channel;
+      lines.push(`INSERT INTO live_fast_channels (id, position, data, region) VALUES (${sql(prefix + id)}, ${position}, ${sql(JSON.stringify(rest))}, ${sql(region)});`);
+    });
+  }
+  if (dry) {
+    console.log(`${total} channels in all.`);
+    return;
+  }
   lines.push(`INSERT OR REPLACE INTO live_fast_meta (id, generated_at) VALUES (1, ${Math.floor(Date.now() / 1000)});`);
   const dir = mkdtempSync(join(tmpdir(), 'arrflix-lineup-'));
   const file = join(dir, 'lineup.sql');
@@ -165,7 +230,7 @@ async function main() {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-  console.log(`Saved to the ${local ? 'local' : 'production'} database.`);
+  console.log(`Saved ${total} channels to the ${local ? 'local' : 'production'} database.`);
 }
 
 main().catch((error) => {

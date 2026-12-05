@@ -1,4 +1,4 @@
-import type { LiveChannel, LiveLanguage, LiveMinQuality, PlaybackPreferences } from '@arrflix/shared';
+import { LIVE_COUNTRIES, type LiveChannel, type LiveLanguage, type LiveMinQuality, type PlaybackPreferences } from '@arrflix/shared';
 import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -40,7 +40,10 @@ export default function LiveScreen() {
         </Pressable>
       </View>
 
-      <LiveGuide onPlay={play} />
+      <LiveGuide
+        key={profile ? JSON.stringify([profile.preferences.liveCountry, profile.preferences.liveIncludeInternational, profile.preferences.liveLanguage, profile.preferences.liveMinQuality, profile.preferences.liveHiddenGenres]) : 'guide'}
+        onPlay={play}
+      />
 
       {settingsOpen && profile ? (
         <LiveSettings preferences={profile.preferences} profileId={profile.id} close={() => setSettingsOpen(false)} />
@@ -65,6 +68,8 @@ function LiveSettings({ preferences, profileId, close }: {
   const api = useArrflix();
   const { updateProfile } = useSession();
   const [genres, setGenres] = useState<string[]>([]);
+  const [country, setCountry] = useState(preferences.liveCountry);
+  const [international, setInternational] = useState(preferences.liveIncludeInternational);
   const [language, setLanguage] = useState(preferences.liveLanguage);
   const [minQuality, setMinQuality] = useState(preferences.liveMinQuality);
   const [hidden, setHidden] = useState(preferences.liveHiddenGenres);
@@ -84,7 +89,7 @@ function LiveSettings({ preferences, profileId, close }: {
     setSaving(true);
     setError('');
     try {
-      const { profile } = await api.updatePreferences(profileId, { liveLanguage: language, liveMinQuality: minQuality, liveHiddenGenres: hidden });
+      const { profile } = await api.updatePreferences(profileId, { liveCountry: country, liveIncludeInternational: international, liveLanguage: language, liveMinQuality: minQuality, liveHiddenGenres: hidden });
       updateProfile(profile);
       close();
     } catch (failure) {
@@ -103,6 +108,32 @@ function LiveSettings({ preferences, profileId, close }: {
             <IconButton icon="close" label="Close" onPress={close} />
           </View>
           <ScrollView contentContainerStyle={styles.sheetBody}>
+            <Text style={styles.sectionLabel}>Country</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.chips, { flexWrap: 'nowrap' }]}>
+              {Object.entries(LIVE_COUNTRIES).map(([code, name]) => (
+                <Pressable
+                  key={code}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected: country === code }}
+                  onPress={() => { tap(); setCountry(code); }}
+                  style={[styles.chip, country === code && styles.chipOn]}
+                >
+                  <Text style={[styles.chipLabel, country === code && styles.chipLabelOn]}>{name}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+            <Pressable
+              accessibilityRole="switch"
+              accessibilityState={{ checked: international }}
+              onPress={() => { tap(); setInternational((value) => !value); }}
+              style={styles.toggleRow}
+            >
+              <View style={styles.flex}>
+                <Text style={text.label}>Include international news</Text>
+                <Text style={styles.hint}>Other countries’ news channels the lineup carries, such as CBC News in the US.</Text>
+              </View>
+              <Icon name={international ? 'checkbox' : 'square-outline'} size={24} color={international ? colors.red : colors.muted} />
+            </Pressable>
             <Text style={styles.sectionLabel}>Channel language</Text>
             <Segmented<LiveLanguage> options={LANGUAGES} value={language} onChange={setLanguage} />
             <Text style={styles.sectionLabel}>Minimum quality</Text>
@@ -192,4 +223,5 @@ const styles = StyleSheet.create({
   chipLabelOn: { color: colors.background },
   sheetFooter: { flexDirection: 'row', gap: 10, paddingHorizontal: 18, paddingVertical: 12, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
   flex: { flex: 1 },
+  toggleRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8 },
 });

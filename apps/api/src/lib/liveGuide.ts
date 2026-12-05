@@ -6,7 +6,7 @@ import { SaxesParser } from 'saxes';
 import { getEdgeCache, setEdgeCache } from './edgeCache';
 import { EPG_PW_US_CHANNELS } from './epgPwUsChannels';
 import { addonGuide, guideStreamHeight, LiveError, liveGuideLineup, liveHttpUrl } from './live';
-import { FAST_ADDON_ID, fastHasListings, fastLineup, fastListings } from './liveFast';
+import { fastHasListings, fastLineup, fastListings, fastRegionOf, isFastAddonId } from './liveFast';
 import type { AppBindings } from '../types';
 
 const HOUR = 3_600_000;
@@ -86,7 +86,9 @@ async function parseXmltv(stream: ReadableStream<Uint8Array>, now: number, lineu
   let value = '';
   let depth = 0;
   let hasChannels = false;
-  parser.on('error', () => { throw new LiveError('The guide provider returned invalid XMLTV.'); });
+  parser.on('error', () => {
+    throw new LiveError('The guide feed couldn’t be read as XMLTV. Feeds covering every country are too large for a Cloudflare Worker; use one country’s feed, such as https://epg.pw/xmltv/epg_US.xml.gz.');
+  });
   parser.on('opentag', ({ name, attributes }) => {
     depth++;
     if (depth === 1 && name !== 'tv') throw new LiveError('The source did not return an XMLTV document.');
@@ -169,6 +171,10 @@ export async function setLiveGuideConfig(env: AppBindings, input: string | null,
   }
   let url: URL;
   try { url = liveHttpUrl(input.trim()); } catch { throw new LiveError('Enter a valid XMLTV feed URL.', 400); }
+  // EPG.pw's all-country file is hundreds of megabytes: more than a Worker may download and parse.
+  if (url.hostname === 'epg.pw' && /^\/xmltv\/epg\.xml(?:\.gz)?$/.test(url.pathname)) {
+    throw new LiveError('That EPG.pw feed covers every country and is too large to load. Use a country’s feed instead, such as https://epg.pw/xmltv/epg_US.xml.gz (the US guide).', 400);
+  }
   try {
     if (isEpgPwUsFeed(url)) {
       await getEpgPwChannelDay('464745', Date.now(), ctx);
@@ -305,7 +311,9 @@ export async function liveGuide(env: AppBindings, prefs: PlaybackPreferences, qu
   }
   const indexed = xmltvIndex(xml, startsAt, endsAt);
   // Which Free US TV channels have listings is in the lineup (the catalog may come from cache).
-  if (addons.some(({ id }) => id === FAST_ADDON_ID)) await fastLineup(env);
+  const fastAddon = addons.find(({ id }) => isFastAddonId(id));
+  const fastRegion = fastAddon ? fastRegionOf(fastAddon.id) : 'us';
+  if (fastAddon) await fastLineup(env, fastRegion);
   const candidates = lineup.flatMap((channel) => {
     const nativeProgrammes = nativeByChannel.get(channel.id)?.filter((item) => item.endsAt > startsAt && item.startsAt < endsAt) ?? [];
     const rawId = channel.id.slice(channel.addonId.length + 1);
@@ -314,7 +322,7 @@ export async function liveGuide(env: AppBindings, prefs: PlaybackPreferences, qu
     const programmes = nativeProgrammes.length ? nativeProgrammes : fallback;
     const name = channel.name.trim().toLowerCase();
     // Free US TV channels on Pluto TV or Plex get those services' own listings (fetched per page).
-    const fast = channel.addonId === FAST_ADDON_ID && !programmes.length && fastHasListings(rawId) ? rawId : undefined;
+    const fast = isFastAddonId(channel.addonId) && !programmes.length && fastHasListings(rawId, fastRegion) ? rawId : undefined;
     const epgPwId = epgPw && !programmes.length && !fast && Object.hasOwn(EPG_PW_US_CHANNELS, name) ? EPG_PW_US_CHANNELS[name] : undefined;
     const listed = Boolean(programmes.length || epgPwId || fast);
     // The guide lists channels that have listings; a search also finds the rest.
@@ -330,7 +338,7 @@ export async function liveGuide(env: AppBindings, prefs: PlaybackPreferences, qu
   const fastIds = selected.flatMap(({ fast }) => (fast ? [fast] : []));
   const [epgPwGuide, fastGuide] = await Promise.all([
     epgPwIds.length ? getEpgPwUsGuide(epgPwIds, startsAt, endsAt, ctx) : Promise.resolve(null),
-    fastIds.length ? fastListings(env, fastIds, startsAt, endsAt, ctx).catch(() => null) : Promise.resolve(null),
+    fastIds.length ? fastListings(env, fastRegion, fastIds, startsAt, endsAt, ctx).catch(() => null) : Promise.resolve(null),
   ]);
   const checked = await Promise.all(selected.map(async ({ channel, programmes: known, epgPwId, fast }): Promise<LiveGuideRow | null> => {
     const programmes = (epgPwId ? epgPwGuide?.byId.get(epgPwId) ?? [] : fast ? fastGuide?.get(fast) ?? [] : known)

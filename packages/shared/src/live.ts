@@ -22,6 +22,8 @@ export interface LiveChannel {
   description: string | null;
   /** Best verified picture height across the channel's streams (null until checked). */
   quality?: number | null;
+  /** Country the channel comes from, when it isn't the lineup's own (e.g. "ca" for CBC News in the US). */
+  country?: string;
 }
 
 export interface LiveRow {

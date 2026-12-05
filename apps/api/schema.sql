@@ -154,8 +154,10 @@ CREATE TABLE IF NOT EXISTS live_guide_config (
 CREATE TABLE IF NOT EXISTS live_fast_channels (
   id TEXT PRIMARY KEY,
   position INTEGER NOT NULL,
-  data TEXT NOT NULL
+  data TEXT NOT NULL,
+  region TEXT NOT NULL DEFAULT 'us'
 );
+CREATE INDEX IF NOT EXISTS idx_live_fast_channels_region ON live_fast_channels(region, position);
 CREATE TABLE IF NOT EXISTS live_fast_meta (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   generated_at INTEGER NOT NULL

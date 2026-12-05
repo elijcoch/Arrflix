@@ -11,6 +11,14 @@ export type LiveMinQuality = '1080p' | '720p' | 'any';
 
 export const LIVE_MIN_QUALITIES: LiveMinQuality[] = ['1080p', '720p', 'any'];
 
+/** Countries with free live TV lineups (Samsung TV Plus, Plex, Pluto TV, The Roku Channel). */
+export const LIVE_COUNTRIES: Record<string, string> = {
+  us: 'United States', ca: 'Canada', gb: 'United Kingdom', au: 'Australia', nz: 'New Zealand',
+  de: 'Germany', at: 'Austria', ch: 'Switzerland', fr: 'France', it: 'Italy', es: 'Spain',
+  mx: 'Mexico', br: 'Brazil', ar: 'Argentina', cl: 'Chile', in: 'India', kr: 'South Korea',
+  no: 'Norway', se: 'Sweden', dk: 'Denmark',
+};
+
 /** Minimum picture height for a live quality setting (0 = anything that plays). */
 export function liveMinHeight(quality: LiveMinQuality): number {
   return quality === '1080p' ? 1080 : quality === '720p' ? 720 : 0;
@@ -48,6 +56,10 @@ export interface PlaybackPreferences {
   liveMinQuality: LiveMinQuality;
   /** Live TV: addon categories (genres) this profile has hidden. */
   liveHiddenGenres: string[];
+  /** Live TV: the country whose free channel lineup to show (ISO 3166-1 alpha-2, lowercase). */
+  liveCountry: string;
+  /** Live TV: also show other countries' channels a lineup carries (e.g. CBC or BBC News in the US). */
+  liveIncludeInternational: boolean;
 }
 
 export const QUALITY_TIERS: QualityTier[] = ['2160p', '1080p', '720p', '480p'];
@@ -66,6 +78,8 @@ export const DEFAULT_PLAYBACK_PREFERENCES: PlaybackPreferences = {
   liveLanguage: 'en',
   liveMinQuality: '1080p',
   liveHiddenGenres: [],
+  liveCountry: 'us',
+  liveIncludeInternational: false,
 };
 
 /** Languages offered in preference pickers (ISO 639-1 → English name). */
@@ -119,6 +133,8 @@ export function normalizePlaybackPreferences(raw: unknown): PlaybackPreferences 
       ? [...new Set(input.liveHiddenGenres.filter((genre): genre is string => typeof genre === 'string' && genre.trim().length > 0 && genre.length <= 40)
         .map((genre) => genre.trim()))].slice(0, 40)
       : [],
+    liveCountry: typeof input.liveCountry === 'string' && input.liveCountry in LIVE_COUNTRIES ? input.liveCountry : d.liveCountry,
+    liveIncludeInternational: typeof input.liveIncludeInternational === 'boolean' ? input.liveIncludeInternational : d.liveIncludeInternational,
   };
 }
 

@@ -5,7 +5,7 @@ import {
 } from '@arrflix/shared';
 import type { AppBindings } from '../types';
 import { getEdgeCache, setEdgeCache } from './edgeCache';
-import { FAST_ADDON_ID, FAST_MANIFEST_ID, fastAddon, fastAddonJson, fastLiveChannels, forgetPlexToken, isFastUrl, resolveFastMedia } from './liveFast';
+import { fastAddon, fastAddonJson, fastLiveChannels, fastRegionOf, forgetPlexToken, isFastAddonId, isFastManifestId, isFastUrl, resolveFastMedia } from './liveFast';
 
 /**
  * Live TV through Stremio-compatible addons: any addon that publishes `tv` catalogs (Pluto TV,
@@ -66,6 +66,8 @@ interface MetaPreview {
   genres?: string[];
   genre?: string[];
   description?: string;
+  /** Free TV lineups: the channel's home country when it isn't the lineup's. */
+  country?: string;
   videos?: Array<{ id?: string; title?: string; overview?: string; startTime?: string; endTime?: string }>;
 }
 
@@ -124,7 +126,11 @@ async function shortHash(value: string): Promise<string> {
 }
 
 /** Addons added in the admin dashboard plus any listed in LIVE_TV_ADDONS (comma or newline separated). */
-export async function listLiveAddons(env: AppBindings, includeDisabled = false): Promise<LiveAddon[]> {
+/**
+ * Live TV sources for a profile's country: that country's free TV lineup first, then addons. USA
+ * TV Next only carries US channels, so it's left out for other countries.
+ */
+export async function listLiveAddons(env: AppBindings, includeDisabled = false, country = 'us'): Promise<LiveAddon[]> {
   const rows = await env.DB.prepare('SELECT id, manifest_url, name, enabled FROM live_addons ORDER BY position, created_at')
     .all<AddonRow>().then((result) => result.results ?? []).catch(() => [] as AddonRow[]);
   const addons: LiveAddon[] = rows
@@ -133,10 +139,11 @@ export async function listLiveAddons(env: AppBindings, includeDisabled = false):
   for (const entry of (env.LIVE_TV_ADDONS ?? '').split(/[\s,]+/)) {
     const manifestUrl = entry ? normalizeManifestUrl(entry) : null;
     if (!manifestUrl || addons.some((addon) => addon.manifestUrl === manifestUrl)) continue;
+    if (country !== 'us' && /usa-tv/i.test(manifestUrl)) continue;
     addons.push({ id: `e${await shortHash(manifestUrl)}`, name: new URL(manifestUrl).hostname, manifestUrl, enabled: true, builtIn: true });
   }
   // Free US TV (official US streams from free services) comes first when its lineup is built.
-  const fast = await fastAddon(env);
+  const fast = await fastAddon(env, country);
   if (fast) addons.unshift(fast);
   return addons;
 }
@@ -215,6 +222,7 @@ function toChannel(addonId: string, meta: MetaPreview): LiveChannel | null {
     background: imageUrl(meta.background),
     genres: Array.isArray(genres) ? genres.filter((genre) => typeof genre === 'string').slice(0, 6) : [],
     description: typeof meta.description === 'string' ? meta.description.trim() || null : null,
+    ...(typeof meta.country === 'string' && /^[a-z]{2}$/.test(meta.country) ? { country: meta.country } : {}),
   };
 }
 
@@ -260,16 +268,16 @@ async function fetchLineup(addon: LiveAddon, catalog: ManifestCatalog, ctx?: Exe
 }
 
 export async function liveGuideLineup(env: AppBindings, prefs?: PlaybackPreferences, ctx?: ExecutionContext) {
-  const addons = await listLiveAddons(env);
+  const addons = await listLiveAddons(env, false, prefs?.liveCountry);
   const manifests = await Promise.all(addons.map(async (addon) => {
     const manifest = await fetchManifest(addon.manifestUrl, ctx).catch(() => null);
     return { addon, manifest, catalogs: manifest ? tvCatalogs(manifest) : [] };
   }));
   if (addons.length && manifests.every(({ manifest }) => !manifest)) throw new LiveError('Live TV sources are unavailable right now.');
-  const usaTv = manifests.filter(({ manifest }) => manifest?.id === FAST_MANIFEST_ID || manifest?.id === USA_TV_NEXT_ID);
+  const usaTv = manifests.filter(({ manifest }) => isFastManifestId(manifest?.id) || manifest?.id === USA_TV_NEXT_ID);
   const wanted = usaTv.flatMap(({ addon, catalogs }) => catalogs.filter(listable).map((catalog) => ({ addon, catalog }))).slice(0, MAX_ROWS);
-  const lists = await Promise.all(wanted.map(({ addon, catalog }) => (addon.id === FAST_ADDON_ID
-    ? fastLiveChannels(env)
+  const lists = await Promise.all(wanted.map(({ addon, catalog }) => (isFastAddonId(addon.id)
+    ? fastLiveChannels(env, fastRegionOf(addon.id))
     : fetchLineup(addon, catalog, ctx)).catch(() => null)));
   if (lists.length && lists.every((list) => !list)) throw new LiveError('Live TV channel catalogs are unavailable right now.');
   const unique = new Map<string, LiveChannel>();
@@ -481,6 +489,8 @@ export function applyLivePreferences(channels: LiveChannel[], prefs: PlaybackPre
   const minHeight = liveMinHeight(prefs.liveMinQuality);
   return channels.flatMap((channel) => {
     if (prefs.liveLanguage !== 'all' && isSpanishChannel(channel) !== (prefs.liveLanguage === 'es')) return [];
+    // Another country's channel in this lineup (CBC News in the US) only when asked for.
+    if (channel.country && channel.country !== prefs.liveCountry && !prefs.liveIncludeInternational) return [];
     if (channel.genres.length && channel.genres.every((genre) => hidden.has(genre.toLowerCase()))) return [];
     const summary = quality.get(channel.id);
     const status = qualityStatus(summary, minHeight);
@@ -494,7 +504,7 @@ export function applyLivePreferences(channels: LiveChannel[], prefs: PlaybackPre
  * when the addon offers categories (USA TV Next lists all its channels in one catalog).
  */
 export async function liveHome(env: AppBindings, prefs: PlaybackPreferences, ctx?: ExecutionContext): Promise<{ configured: boolean; rows: LiveRow[]; genres: string[] }> {
-  const addons = await listLiveAddons(env);
+  const addons = await listLiveAddons(env, false, prefs.liveCountry);
   if (!addons.length) return { configured: false, rows: [], genres: [] };
   const manifests = await Promise.all(addons.map((addon) => fetchManifest(addon.manifestUrl, ctx).catch(() => null)));
   if (manifests.every((manifest) => !manifest)) throw new LiveError('Live TV sources are unavailable right now.');
@@ -542,7 +552,9 @@ function splitId(id: string): [string, string] {
 }
 
 async function addonById(env: AppBindings, addonId: string): Promise<LiveAddon> {
-  const addon = (await listLiveAddons(env)).find((entry) => entry.id === addonId);
+  const addon = isFastAddonId(addonId)
+    ? await fastAddon(env, fastRegionOf(addonId))
+    : (await listLiveAddons(env)).find((entry) => entry.id === addonId);
   if (!addon) throw new LiveError('That live TV source is no longer available.', 404);
   return addon;
 }
@@ -578,7 +590,7 @@ export async function liveCatalog(env: AppBindings, rowId: string, genre: string
 export async function liveSearch(env: AppBindings, query: string, prefs: PlaybackPreferences, ctx?: ExecutionContext): Promise<LiveChannel[]> {
   const q = query.trim().slice(0, 80);
   if (!q) return [];
-  const addons = await listLiveAddons(env);
+  const addons = await listLiveAddons(env, false, prefs.liveCountry);
   const results = await Promise.all(addons.map(async (addon) => {
     const manifest = await fetchManifest(addon.manifestUrl, ctx).catch(() => null);
     if (!manifest) return [];
@@ -847,7 +859,7 @@ async function saveChannelQuality(env: AppBindings, addonId: string, channelId: 
 export async function liveCheck(env: AppBindings, channelIds: string[], prefs: PlaybackPreferences, ctx?: ExecutionContext): Promise<Record<string, { status: LiveCheckStatus; quality: number | null }>> {
   const minHeight = liveMinHeight(prefs.liveMinQuality);
   const enough = (height: number) => (minHeight > 0 ? height >= minHeight : height >= 0);
-  const addons = await listLiveAddons(env);
+  const addons = await listLiveAddons(env, false, prefs.liveCountry);
   const ids = [...new Set(channelIds.slice(0, 12))];
   const quality = await loadQuality(env, ids, prefs.liveLanguage, true);
   const results: Record<string, { status: LiveCheckStatus; quality: number | null }> = Object.create(null);

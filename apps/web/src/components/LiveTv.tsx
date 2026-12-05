@@ -1,6 +1,7 @@
 import {
   type LiveChannel, type LiveLanguage, type LiveMinQuality, type LiveResolveResponse,
   type LiveStream, type PlaybackPreferences, type Profile,
+  LIVE_COUNTRIES,
 } from '@arrflix/shared';
 import {
   ArrowLeft, ChevronDown, ChevronUp, Loader2, Maximize, Minimize, Pause, Play, Radio, RotateCcw,
@@ -21,7 +22,7 @@ export function LiveTvPage({ profile, onProfileSaved }: { profile: Profile; onPr
   const prefs = profile.preferences;
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [playing, setPlaying] = useState<{ channel: LiveChannel; list: LiveChannel[] } | null>(null);
-  const guideKey = JSON.stringify([profile.id, prefs.liveLanguage, prefs.liveMinQuality, prefs.liveHiddenGenres]);
+  const guideKey = JSON.stringify([profile.id, prefs.liveLanguage, prefs.liveMinQuality, prefs.liveHiddenGenres, prefs.liveCountry, prefs.liveIncludeInternational]);
 
   return (
     <main id="main-content" tabIndex={-1} className="catalog-container page-top flex h-[calc(100dvh-var(--safe-top))] min-h-[22rem] flex-col pb-[calc(4rem+var(--safe-bottom))] md:pb-4">
@@ -76,7 +77,9 @@ function LiveSettingsDialog({ profile, onClose, onSaved }: {
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [genres, setGenres] = useState<string[]>([]);
-  const [draft, setDraft] = useState<Pick<PlaybackPreferences, 'liveLanguage' | 'liveMinQuality' | 'liveHiddenGenres'>>({
+  const [draft, setDraft] = useState<Pick<PlaybackPreferences, 'liveLanguage' | 'liveMinQuality' | 'liveHiddenGenres' | 'liveCountry' | 'liveIncludeInternational'>>({
+    liveCountry: profile.preferences.liveCountry,
+    liveIncludeInternational: profile.preferences.liveIncludeInternational,
     liveLanguage: profile.preferences.liveLanguage,
     liveMinQuality: profile.preferences.liveMinQuality,
     liveHiddenGenres: profile.preferences.liveHiddenGenres,
@@ -129,6 +132,26 @@ function LiveSettingsDialog({ profile, onClose, onSaved }: {
         <button type="button" onClick={() => dialogRef.current?.close()} aria-label="Close" className="rounded p-2 text-[#B3B3B3] hover:bg-white/10 hover:text-white"><X className="h-5 w-5" aria-hidden="true" /></button>
       </div>
       <div className="space-y-6 px-5 py-5">
+        <fieldset>
+          <legend className="mb-2 text-sm font-semibold">Country</legend>
+          <select
+            value={draft.liveCountry}
+            onChange={(event) => setDraft((current) => ({ ...current, liveCountry: event.target.value }))}
+            aria-label="Country"
+            className="min-h-11 w-full rounded-md border border-white/15 bg-black/40 px-3 text-sm text-white focus:border-white focus:outline-none"
+          >
+            {Object.entries(LIVE_COUNTRIES).map(([code, name]) => <option key={code} value={code}>{name}</option>)}
+          </select>
+          <label className="mt-3 flex items-start gap-3 text-sm text-white">
+            <input
+              type="checkbox"
+              checked={draft.liveIncludeInternational}
+              onChange={(event) => setDraft((current) => ({ ...current, liveIncludeInternational: event.target.checked }))}
+              className="mt-0.5 h-5 w-5 accent-[#E50914]"
+            />
+            <span>Include international news<span className="block text-xs text-[#8C8C8C]">Other countries’ news channels the lineup carries, such as CBC News or BBC News in the US.</span></span>
+          </label>
+        </fieldset>
         <fieldset>
           <legend className="mb-2 text-sm font-semibold">Channel language</legend>
           <div className="flex gap-1 rounded-md bg-black/40 p-1">

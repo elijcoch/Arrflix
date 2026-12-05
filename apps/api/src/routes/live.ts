@@ -34,7 +34,8 @@ const KIDS_BLOCKED = { error: 'Live TV isn’t available on Kids profiles.', cod
 liveRoutes.use('/live/*', requireActiveUser);
 
 liveRoutes.get('/live/status', async (c) => {
-  const available = Boolean(await liveProfile(c)) && (await listLiveAddons(c.env)).length > 0;
+  const prefs = await liveProfile(c);
+  const available = Boolean(prefs) && (await listLiveAddons(c.env, false, prefs!.liveCountry)).length > 0;
   return c.json<LiveStatusResponse>({ available });
 });
 
