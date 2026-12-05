@@ -8,6 +8,9 @@ import { errorMessage } from '../lib/api';
 import { useArrflix, useSession } from '../lib/session';
 import { useResource } from '../lib/useResource';
 
+/** Long enough for the PIN dialog's fade-out to finish. */
+const DIALOG_CLOSE_MS = 350;
+
 export default function ProfilesScreen() {
   const api = useArrflix();
   const { setProfile, signOut } = useSession();
@@ -48,8 +51,11 @@ export default function ProfilesScreen() {
       {locked ? (
         <PinModal name={locked.name} close={() => setLocked(undefined)} verify={async (pin) => {
           const { unlockToken } = await api.verifyPin(locked.id, pin);
+          const unlocked = locked;
+          // Close the PIN dialog first and switch screens once it's gone: on Android, removing this
+          // screen while its dialog is still being dismissed can crash the app.
           setLocked(undefined);
-          setProfile(locked, unlockToken);
+          setTimeout(() => setProfile(unlocked, unlockToken), DIALOG_CLOSE_MS);
         }} />
       ) : null}
     </Screen>

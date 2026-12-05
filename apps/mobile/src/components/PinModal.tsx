@@ -1,5 +1,5 @@
 import * as Haptics from 'expo-haptics';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Animated, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Button, Icon, colors, tap, text } from './ui';
 import { errorMessage } from '../lib/api';
@@ -11,6 +11,8 @@ export function PinModal({ name, verify, close }: { name: string; verify(pin: st
   const current = useRef('');
   const checking = useRef(false);
   const shake = useRef(new Animated.Value(0)).current;
+  const mounted = useRef(true);
+  useEffect(() => () => { mounted.current = false; }, []);
 
   async function digit(value: string) {
     if (checking.current) return;
@@ -24,7 +26,9 @@ export function PinModal({ name, verify, close }: { name: string; verify(pin: st
     setBusy(true);
     try {
       await verify(next);
+      return;
     } catch (failure) {
+      if (!mounted.current) return;
       current.current = '';
       setPin('');
       setError(errorMessage(failure));
@@ -36,7 +40,7 @@ export function PinModal({ name, verify, close }: { name: string; verify(pin: st
       }
     } finally {
       checking.current = false;
-      setBusy(false);
+      if (mounted.current) setBusy(false);
     }
   }
 
