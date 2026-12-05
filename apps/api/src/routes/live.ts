@@ -106,11 +106,16 @@ liveRoutes.post('/live/resolve', async (c) => {
     return c.json({ error: 'Choose a channel.', code: 'INVALID_INPUT' }, 400);
   }
   try {
-    const { filtered, ...resolved } = await liveResolve(c.env, body.channelId, prefs, getExecutionContextSafe(c));
+    const { filtered, otherLanguage, ...resolved } = await liveResolve(c.env, body.channelId, prefs, getExecutionContextSafe(c));
     if (!resolved.streams.length) {
-      return filtered > 0 && prefs.liveMinQuality !== 'any'
-        ? c.json({ error: `This channel has no ${prefs.liveMinQuality} stream right now. Lower the minimum quality in Live TV settings to watch it anyway.`, code: 'BELOW_MIN_QUALITY' }, 404)
-        : c.json({ error: 'This channel isn’t broadcasting right now.', code: 'NO_STREAMS' }, 404);
+      if (filtered > 0 && prefs.liveMinQuality !== 'any') {
+        return c.json({ error: `This channel has no ${prefs.liveMinQuality} stream right now. Lower the minimum quality in Live TV settings to watch it anyway.`, code: 'BELOW_MIN_QUALITY' }, 404);
+      }
+      if (otherLanguage > 0 && prefs.liveLanguage !== 'all') {
+        const wanted = prefs.liveLanguage === 'es' ? 'Spanish' : 'US or English-language';
+        return c.json({ error: `This channel only has streams from other countries or in other languages right now, not a ${wanted} feed. Set Channel language to Both in Live TV settings to watch them anyway.`, code: 'OTHER_LANGUAGE_ONLY' }, 404);
+      }
+      return c.json({ error: 'This channel isn’t broadcasting right now.', code: 'NO_STREAMS' }, 404);
     }
     c.header('Cache-Control', 'no-store');
     return c.json<LiveResolveResponse>(resolved);

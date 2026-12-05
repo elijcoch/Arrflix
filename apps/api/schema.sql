@@ -129,7 +129,8 @@ CREATE TABLE IF NOT EXISTS live_stream_quality (
   height INTEGER NOT NULL,
   video_codec TEXT,
   checked_at INTEGER NOT NULL,
-  format TEXT
+  format TEXT,
+  audio_langs TEXT
 );
 
 CREATE TABLE IF NOT EXISTS live_channel_quality (

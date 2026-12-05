@@ -1,6 +1,6 @@
 import {
   liveMinHeight,
-  type LiveAddon, type LiveChannel, type LiveCheckStatus, type LiveProgramme, type LiveRow, type LiveStream, type LiveStreamFormat,
+  type LiveAddon, type LiveChannel, type LiveCheckStatus, type LiveLanguage, type LiveProgramme, type LiveRow, type LiveStream, type LiveStreamFormat,
   type PlaybackPreferences,
 } from '@arrflix/shared';
 import type { AppBindings } from '../types';
@@ -305,6 +305,103 @@ export async function addonGuide(addon: LiveAddon, catalog: ManifestCatalog, dat
 }
 
 // ---------------------------------------------------------------------------------------------
+// Stream provenance: addons like USA TV Next mix US feeds with restreams from other countries
+// (Latin American IPTV servers, Indian and Uzbek OTT services…) under the same channel name, so a
+// "CNN" stream may be CNN-News18 and an "ESPN" stream ESPN Latin America. Each stream is placed
+// by its declared audio language, region markers in its URL and its host, and the profile's
+// channel language decides which ones are offered and in what order.
+
+export type StreamRegion = 'us' | 'english' | 'spanish' | 'foreign' | 'ip' | 'unknown';
+
+const LANG3: Record<string, string> = {
+  eng: 'en', spa: 'es', por: 'pt', fre: 'fr', fra: 'fr', ger: 'de', deu: 'de', ita: 'it', tur: 'tr', ara: 'ar', hin: 'hi',
+  swe: 'sv', nor: 'no', dan: 'da', rus: 'ru', pol: 'pl', dut: 'nl', nld: 'nl', zho: 'zh', chi: 'zh', jpn: 'ja', kor: 'ko',
+};
+
+export function normalizeAudioLanguage(value: string): string | null {
+  const code = value.trim().toLowerCase().split(/[-_]/)[0] ?? '';
+  if (!/^[a-z]{2,3}$/.test(code) || code === 'und' || code === 'mul' || code === 'zxx' || code === 'mis') return null;
+  return code.length === 3 ? LANG3[code] ?? code : code;
+}
+
+// Services that only stream US feeds (the Worker fetches them from a US-facing edge).
+const US_SERVICE = /(?:^|\.)(?:pluto\.tv|tubi\.io|tubi\.video|uplynk\.com|cbsivideo\.com|foxnews\.com|foxweather\.com|warnermediacdn\.com|pbs\.org|pbskids\.org|peacocktv\.com|twc-tv\.com|localnow\.com|xumo\.com|amdvids\.com|frequency\.stream|sofast\.tv|herringnetwork\.com|fs1\.tv|cbsnews\.com|abcnews\.com|nbcnews\.com)$/i;
+// IPTV and OTT services seen carrying other countries' versions of US channels.
+const FOREIGN_SERVICE = /(?:aynaott|cinerama|antik\.sk|onnethn|nxplay|ottiptv|goodiptv|mediacdn\.ru|rutube|smartplaytv|onecloudlive|ashokadigital|tvpremiumhd|primep2|turknet|thaimomo|nexgen\.bz|n18syndication|edgenextcdn|skandha)/i;
+const ENGLISH_COUNTRIES = new Set(['uk', 'gb', 'ie', 'ca', 'au', 'nz']);
+const SPANISH_COUNTRIES = new Set(['es', 'mx', 'ar', 'cl', 'pe', 've', 'ec', 'uy', 'py', 'bo', 'hn', 'gt', 'sv', 'ni', 'cr', 'pa', 'do', 'cu', 'latam']);
+// Country-code domains used as generic names (.tv, .io…): they say nothing about the feed.
+const NEUTRAL_TLDS = new Set(['tv', 'io', 'co', 'me', 'ai', 'fm', 'ly', 'gg', 'to', 'us', 'cc', 'cd', 'ws', 'la', 'nu', 'sh', 'gl', 'im', 'is', 'vc', 'st', 'so']);
+
+function countryRegion(code: string): StreamRegion {
+  if (code === 'us' || code === 'usa') return 'us';
+  if (ENGLISH_COUNTRIES.has(code)) return 'english';
+  if (SPANISH_COUNTRIES.has(code)) return 'spanish';
+  return 'foreign';
+}
+
+/** Where a stream's feed comes from, judged from its URL alone. */
+export function streamRegion(url: string): StreamRegion {
+  let parsed: URL;
+  try { parsed = new URL(url); } catch { return 'unknown'; }
+  const host = parsed.hostname.toLowerCase();
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) || host.startsWith('[')) return 'ip';
+  if (FOREIGN_SERVICE.test(host)) return 'foreign';
+  // Samsung TV Plus IDs start with the country: stvp-USBA…, stvp-DEBD…, stvp-GBBD….
+  const samsung = /stvp-([A-Z]{2})/.exec(parsed.pathname)?.[1];
+  if (samsung) return countryRegion(samsung.toLowerCase());
+  if (host === 'jmp2.uk') return 'us'; // Roku and Pluto redirects, served for the requesting (US) edge.
+  const tokens = `${host} ${parsed.pathname}`.toLowerCase().match(/(?<![a-z])(?:usa|us|uk|gb|ca|au|nz|es|mx|ar|latam|br|fr|de|pt)(?![a-z])/g) ?? [];
+  if (tokens.some((token) => token === 'us' || token === 'usa')) return 'us';
+  const tokenRegion = tokens.map(countryRegion).sort((a, b) => ['foreign', 'spanish', 'english'].indexOf(a) - ['foreign', 'spanish', 'english'].indexOf(b))[0];
+  if (tokenRegion) return tokenRegion;
+  const tld = host.split('.').pop() ?? '';
+  if (tld.length === 2 && !NEUTRAL_TLDS.has(tld)) return countryRegion(tld);
+  if (US_SERVICE.test(host)) return 'us';
+  return 'unknown';
+}
+
+/**
+ * Higher is a better match for the profile's channel language. Declared audio languages count
+ * most; for English, bare-IP restreams (overwhelmingly Latin American IPTV) and other countries'
+ * feeds count against.
+ */
+export function regionScore(region: StreamRegion, languages: string[] | undefined, language: LiveLanguage): number {
+  const want = language === 'es' ? 'es' : 'en';
+  let score = 0;
+  if (languages?.length) score += languages.includes(want) ? 3 : -6;
+  if (language === 'es') {
+    score += { spanish: 2, us: 1, ip: 0, unknown: 0, english: -1, foreign: -4 }[region];
+  } else {
+    score += { us: 2, english: 0, unknown: 0, ip: -4, spanish: -5, foreign: -5 }[region];
+  }
+  return score;
+}
+
+/** Whether a stream may be offered: "Both" offers everything, ranked by the score. */
+export function regionAcceptable(score: number, language: LiveLanguage): boolean {
+  return language === 'all' || score > -3;
+}
+
+/** Streams worth checking for this language, best-placed first (URL signals only). */
+function streamsForLanguage(streams: UsableStream[], language: LiveLanguage): UsableStream[] {
+  const scored = streams.map((stream, index) => ({ stream, index, region: streamRegion(stream.url) }))
+    .map((entry) => ({ ...entry, score: regionScore(entry.region, undefined, language) }));
+  return scored
+    // Bare-IP streams stay for now: a declared English audio track (seen once probed) can clear them.
+    .filter(({ score, region }) => region === 'ip' || regionAcceptable(score, language))
+    .sort((a, b) => b.score - a.score || a.index - b.index)
+    .map(({ stream }) => stream);
+}
+
+/** A measured stream the language rules turn down counts as unavailable. */
+function forLanguage(stream: UsableStream, probe: StreamProbe | null, language: LiveLanguage): StreamProbe | null {
+  if (!probe) return probe;
+  const score = regionScore(streamRegion(stream.url), probe.languages, language);
+  return regionAcceptable(score, language) ? probe : { ...probe, height: -1 };
+}
+
+// ---------------------------------------------------------------------------------------------
 // Profile preferences: language, hidden categories, and minimum quality.
 
 const SPANISH = /\b(latino|spanish|español|espanol|hispan[a-z]*|en español|telemundo|univision|unimás|unimas|galavisi[oó]n|estrella tv|azteca|cine latino)\b/i;
@@ -327,19 +424,27 @@ function qualityTtl(height: number): number {
   return height === 0 ? UNMEASURED_TTL_SECONDS : QUALITY_TTL_SECONDS;
 }
 
-async function loadQuality(env: AppBindings, ids: string[], byChannel = false): Promise<Map<string, ChannelQuality>> {
+/** Channel summaries depend on the channel language (which streams count), so each has its own row. */
+function qualityKey(channelId: string, language: LiveLanguage) {
+  return `${channelId}#${language}`;
+}
+
+async function loadQuality(env: AppBindings, ids: string[], language: LiveLanguage, byChannel = false): Promise<Map<string, ChannelQuality>> {
   const map = new Map<string, ChannelQuality>();
   const now = Date.now() / 1000;
   const column = byChannel ? 'channel_id' : 'addon_id';
-  for (let offset = 0; offset < ids.length; offset += 50) {
-    const batch = ids.slice(offset, offset + 50);
+  const suffix = `#${language}`;
+  const keys = byChannel ? ids.map((id) => qualityKey(id, language)) : ids;
+  for (let offset = 0; offset < keys.length; offset += 50) {
+    const batch = keys.slice(offset, offset + 50);
     const rows = await env.DB.prepare(`SELECT channel_id, best_height, complete, checked_at FROM live_channel_quality WHERE ${column} IN (${batch.map(() => '?').join(',')}) AND checked_at > ?`)
       .bind(...batch, Math.floor(now) - QUALITY_TTL_SECONDS)
       .all<{ channel_id: string; best_height: number; complete: number; checked_at: number }>()
       .then((result) => result.results ?? []).catch(() => []);
     for (const row of rows) {
+      if (!row.channel_id.endsWith(suffix)) continue;
       if (row.checked_at > now - qualityTtl(row.best_height)) {
-        map.set(row.channel_id, { best: row.best_height, complete: row.complete === 1, checkedAt: row.checked_at });
+        map.set(row.channel_id.slice(0, -suffix.length), { best: row.best_height, complete: row.complete === 1, checkedAt: row.checked_at });
       }
     }
   }
@@ -375,7 +480,7 @@ export async function liveHome(env: AppBindings, prefs: PlaybackPreferences, ctx
     .slice(0, MAX_ROWS);
   const [lists, quality] = await Promise.all([
     Promise.all(wanted.map(({ addon, catalog }) => fetchCatalog(addon, catalog.id, undefined, ctx).catch(() => null))),
-    loadQuality(env, addons.map((addon) => addon.id)),
+    loadQuality(env, addons.map((addon) => addon.id), prefs.liveLanguage),
   ]);
   if (lists.length && lists.every((list) => list === null)) throw new LiveError('Live TV channel catalogs are unavailable right now.');
   const hidden = new Set(prefs.liveHiddenGenres.map((genre) => genre.toLowerCase()));
@@ -436,7 +541,7 @@ export async function liveCatalog(env: AppBindings, rowId: string, genre: string
     : null;
   const [raw, quality] = await Promise.all([
     filtered ?? fetchLineup(addon, catalog, ctx),
-    loadQuality(env, [addon.id]),
+    loadQuality(env, [addon.id], prefs.liveLanguage),
   ]);
   const channels = applyLivePreferences(raw, prefs, quality).filter((channel) => (
     !genre || (filtered && !channel.genres.length) || channel.genres.some((value) => value.toLowerCase() === genre.toLowerCase())
@@ -468,7 +573,7 @@ export async function liveSearch(env: AppBindings, query: string, prefs: Playbac
   }));
   const seen = new Set<string>();
   const unique = results.flat().filter((channel) => (seen.has(channel.id) ? false : (seen.add(channel.id), true)));
-  return applyLivePreferences(unique, prefs, await loadQuality(env, addons.map((addon) => addon.id))).slice(0, 120);
+  return applyLivePreferences(unique, prefs, await loadQuality(env, addons.map((addon) => addon.id), prefs.liveLanguage)).slice(0, 120);
 }
 
 export function streamFormat(url: string): LiveStreamFormat {
@@ -504,6 +609,8 @@ export interface StreamProbe {
   /** Video codec of the best variant, when the playlist states it. */
   codec: string | null;
   format?: LiveStreamFormat;
+  /** Audio languages the playlist declares (ISO 639-1), when it says. */
+  languages?: string[];
 }
 
 /** Best variant of a playlist: its height class and video codec. */
@@ -524,7 +631,11 @@ export function playlistInfo(text: string): StreamProbe {
       codec = video ?? codec;
     }
   }
-  return { height: best > 0 ? best : audioOnly ? -2 : 0, codec };
+  const languages = [...new Set(text.split(/\r?\n/)
+    .filter((line) => line.startsWith('#EXT-X-MEDIA:') && /TYPE=AUDIO/i.test(line))
+    .map((line) => normalizeAudioLanguage(/LANGUAGE="([^"]+)"/i.exec(line)?.[1] ?? ''))
+    .filter((code): code is string => Boolean(code)))];
+  return { height: best > 0 ? best : audioOnly ? -2 : 0, codec, ...(languages.length ? { languages } : {}) };
 }
 
 /** Best variant height in a playlist: >0 measured, 0 unknown, -2 audio only. */
@@ -628,12 +739,15 @@ export async function guideStreamHeight(addon: LiveAddon, channelId: string, pre
   const [addonId, metaId] = splitId(channelId);
   if (addon.id !== addonId) return null;
   const minHeight = liveMinHeight(prefs.liveMinQuality);
-  const key = `live:guide-availability:v1:${channelId}:${minHeight}`;
+  const key = `live:guide-availability:v2:${channelId}:${minHeight}:${prefs.liveLanguage}`;
   const previous = await getEdgeCache<GuideAvailability>(key);
   if (previous && Date.now() - previous.checkedAt < (previous.height === null ? GUIDE_RETRY_MS : GUIDE_PLAYABLE_TTL_MS)) {
     return previous.height;
   }
-  const streams = await fetchStreamList(addon, metaId, ctx);
+  // Only streams that fit the channel language; the guide doesn't read audio tracks, so bare-IP
+  // restreams don't qualify for English.
+  const streams = streamsForLanguage(await fetchStreamList(addon, metaId, ctx), prefs.liveLanguage)
+    .filter((stream) => regionAcceptable(regionScore(streamRegion(stream.url), undefined, prefs.liveLanguage), prefs.liveLanguage));
   // Addon labels only choose probe order. The fetched video still has to meet the minimum.
   const highQualityHint = (stream: UsableStream) => /\b(?:FHD|UHD|1080p?|2160p?|4K)\b/i.test(`${stream.name ?? ''} ${stream.title ?? ''}`);
   const ordered = minHeight > 0 ? [...streams].sort((a, b) => Number(highQualityHint(b)) - Number(highQualityHint(a))) : streams;
@@ -654,16 +768,20 @@ export async function guideStreamHeight(addon: LiveAddon, channelId: string, pre
  * the rest are probed, in order, until `budget` probes are spent or `enough` says to stop.
  */
 async function measureStreams(env: AppBindings, streams: UsableStream[], budget: { left: number }, enough?: (height: number) => boolean): Promise<Array<StreamProbe | null>> {
-  const hashes = await Promise.all(streams.map((stream) => urlHash(streamIdentity(stream.url, stream.headers))));
+  // v2: measurements before audio languages were recorded are probed again.
+  const hashes = await Promise.all(streams.map((stream) => urlHash(`v2:${streamIdentity(stream.url, stream.headers)}`)));
   const now = Math.floor(Date.now() / 1000);
   const known = new Map<string, StreamProbe>();
   if (hashes.length) {
-    const rows = await env.DB.prepare(`SELECT url_hash, height, video_codec, checked_at, format FROM live_stream_quality WHERE url_hash IN (${hashes.map(() => '?').join(',')})`)
-      .bind(...hashes).all<{ url_hash: string; height: number; video_codec: string | null; checked_at: number; format: LiveStreamFormat | null }>()
+    const rows = await env.DB.prepare(`SELECT url_hash, height, video_codec, checked_at, format, audio_langs FROM live_stream_quality WHERE url_hash IN (${hashes.map(() => '?').join(',')})`)
+      .bind(...hashes).all<{ url_hash: string; height: number; video_codec: string | null; checked_at: number; format: LiveStreamFormat | null; audio_langs: string | null }>()
       .then((result) => result.results ?? []).catch(() => []);
     for (const row of rows) {
       if (row.checked_at > now - qualityTtl(row.height)) {
-        known.set(row.url_hash, { height: row.height, codec: row.video_codec, format: row.format ?? (row.height > 0 ? 'hls' : undefined) });
+        known.set(row.url_hash, {
+          height: row.height, codec: row.video_codec, format: row.format ?? (row.height > 0 ? 'hls' : undefined),
+          ...(row.audio_langs ? { languages: row.audio_langs.split(',') } : {}),
+        });
       }
     }
   }
@@ -679,8 +797,8 @@ async function measureStreams(env: AppBindings, streams: UsableStream[], budget:
     const results = await Promise.all(wave.map((index) => probeStream(streams[index]!.url, streams[index]!.headers)));
     wave.forEach((index, i) => {
       probes[index] = results[i]!;
-      writes.push(env.DB.prepare('INSERT OR REPLACE INTO live_stream_quality (url_hash, height, video_codec, checked_at, format) VALUES (?, ?, ?, ?, ?)')
-        .bind(hashes[index]!, results[i]!.height, results[i]!.codec, now, results[i]!.format ?? null));
+      writes.push(env.DB.prepare('INSERT OR REPLACE INTO live_stream_quality (url_hash, height, video_codec, checked_at, format, audio_langs) VALUES (?, ?, ?, ?, ?, ?)')
+        .bind(hashes[index]!, results[i]!.height, results[i]!.codec, now, results[i]!.format ?? null, results[i]!.languages?.join(',') ?? null));
     });
     if (enough && results.some((probe) => enough(probe.height))) break;
   }
@@ -688,7 +806,7 @@ async function measureStreams(env: AppBindings, streams: UsableStream[], budget:
   return probes;
 }
 
-async function saveChannelQuality(env: AppBindings, addonId: string, channelId: string, probes: Array<StreamProbe | null>): Promise<ChannelQuality> {
+async function saveChannelQuality(env: AppBindings, addonId: string, channelId: string, language: LiveLanguage, probes: Array<StreamProbe | null>): Promise<ChannelQuality> {
   const measured = probes.flatMap((probe) => (probe ? [probe.height] : []));
   const summary: ChannelQuality = {
     best: measured.length ? Math.max(...measured) : -1,
@@ -696,7 +814,7 @@ async function saveChannelQuality(env: AppBindings, addonId: string, channelId: 
     checkedAt: Math.floor(Date.now() / 1000),
   };
   await env.DB.prepare('INSERT OR REPLACE INTO live_channel_quality (channel_id, addon_id, best_height, complete, checked_at) VALUES (?, ?, ?, ?, ?)')
-    .bind(channelId, addonId, summary.best, summary.complete ? 1 : 0, summary.checkedAt).run().catch(() => undefined);
+    .bind(qualityKey(channelId, language), addonId, summary.best, summary.complete ? 1 : 0, summary.checkedAt).run().catch(() => undefined);
   return summary;
 }
 
@@ -706,7 +824,7 @@ export async function liveCheck(env: AppBindings, channelIds: string[], prefs: P
   const enough = (height: number) => (minHeight > 0 ? height >= minHeight : height >= 0);
   const addons = await listLiveAddons(env);
   const ids = [...new Set(channelIds.slice(0, 12))];
-  const quality = await loadQuality(env, ids, true);
+  const quality = await loadQuality(env, ids, prefs.liveLanguage, true);
   const results: Record<string, { status: LiveCheckStatus; quality: number | null }> = Object.create(null);
   const budget = { left: CHECK_PROBE_BUDGET };
   for (const channelId of ids) {
@@ -718,9 +836,10 @@ export async function liveCheck(env: AppBindings, channelIds: string[], prefs: P
         const addon = addons.find((entry) => entry.id === addonId);
         if (addon) {
           // An addon error leaves the channel unknown (asked again later), not hidden.
-          const streams = await fetchStreamList(addon, metaId, ctx);
-          const probes = await measureStreams(env, streams, budget, enough);
-          summary = await saveChannelQuality(env, addonId, channelId, probes);
+          const streams = streamsForLanguage(await fetchStreamList(addon, metaId, ctx), prefs.liveLanguage);
+          const measured = await measureStreams(env, streams, budget, enough);
+          const probes = measured.map((probe, index) => forLanguage(streams[index]!, probe, prefs.liveLanguage));
+          summary = await saveChannelQuality(env, addonId, channelId, prefs.liveLanguage, probes);
           status = qualityStatus(summary, minHeight);
         }
       } catch {
@@ -746,32 +865,40 @@ function qualityLabel(height: number | null): string | null {
  * The channel's streams at or above the profile's minimum quality, best first. Each is also
  * offered through this server's relay, which drops playlist variants below that minimum.
  */
-export async function liveResolve(env: AppBindings, channelId: string, prefs: PlaybackPreferences, ctx?: ExecutionContext): Promise<{ channel: LiveChannel; streams: LiveStream[]; filtered: number }> {
+export async function liveResolve(env: AppBindings, channelId: string, prefs: PlaybackPreferences, ctx?: ExecutionContext): Promise<{ channel: LiveChannel; streams: LiveStream[]; filtered: number; otherLanguage: number }> {
   const [addonId, metaId] = splitId(channelId);
   const addon = await addonById(env, addonId);
-  const [list, metaPayload] = await Promise.all([
+  const [all, metaPayload] = await Promise.all([
     fetchStreamList(addon, metaId, ctx, true),
     fetchJson<{ meta?: MetaPreview }>(addonUrl(addon.manifestUrl, `meta/tv/${encodeURIComponent(metaId)}.json`)).catch(() => null),
   ]);
   const channel = toChannel(addon.id, { ...(metaPayload?.meta ?? {}), id: metaId })
     ?? toChannel(addon.id, { id: metaId, name: metaId });
   if (!channel) throw new LiveError('Unknown channel.', 404);
-  const probes = await measureStreams(env, list, { left: RESOLVE_PROBE_BUDGET });
-  const summary = await saveChannelQuality(env, addonId, channelId, probes);
+  const language = prefs.liveLanguage;
+  const list = streamsForLanguage(all, language);
+  const measured = await measureStreams(env, list, { left: RESOLVE_PROBE_BUDGET });
+  const probes = measured.map((probe, index) => forLanguage(list[index]!, probe, language));
+  const otherLanguage = all.length - list.length + probes.filter((probe, index) => probe !== measured[index]).length;
+  const summary = await saveChannelQuality(env, addonId, channelId, language, probes);
   channel.quality = summary.best > 0 ? summary.best : null;
   const minHeight = liveMinHeight(prefs.liveMinQuality);
   const candidates = list
     .map((stream, index) => ({
       stream, height: probes[index]?.height ?? null, codec: probes[index]?.codec ?? null,
       format: probes[index]?.format ?? streamFormat(stream.url),
+      score: regionScore(streamRegion(stream.url), probes[index]?.languages, language),
     }))
+    // Unmeasured bare-IP restreams can't show their audio language, so English never gets them.
+    .filter(({ height, score }) => height !== null || regionAcceptable(score, language))
     // Unmeasured (budget ran out) streams are only offered when no minimum is set.
     .filter(({ height }) => (minHeight > 0 ? height !== null && height >= minHeight : height === null || height >= 0))
-    // Best quality first; at equal quality H.264 before HEVC/AV1, which not every device decodes.
-    .sort((a, b) => (b.height ?? 0) - (a.height ?? 0) || codecRank(a.codec) - codecRank(b.codec) || Number(a.format !== 'hls') - Number(b.format !== 'hls'))
+    // US and matching-language feeds first, then best quality; at equal quality H.264 before
+    // HEVC/AV1, which not every device decodes.
+    .sort((a, b) => b.score - a.score || (b.height ?? 0) - (a.height ?? 0) || codecRank(a.codec) - codecRank(b.codec) || Number(a.format !== 'hls') - Number(b.format !== 'hls'))
     .slice(0, 12);
   const filtered = minHeight > 0 ? probes.filter((probe) => !probe || (probe.height >= 0 && probe.height < minHeight)).length : 0;
-  if (!candidates.length) return { channel, streams: [], filtered };
+  if (!candidates.length) return { channel, streams: [], filtered, otherLanguage };
   const secret = await relaySecret(env);
   const streams = await Promise.all(candidates.map(async ({ stream, height, codec, format }, position): Promise<LiveStream> => {
     const note = stream.title ?? (stream.description && !/^[A-Z0-9]{1,6}:[A-Z0-9-]*$/.test(stream.description) ? stream.description : undefined);
@@ -784,7 +911,7 @@ export async function liveResolve(env: AppBindings, channelId: string, prefs: Pl
       relayUrl: `/api/live/relay/${await sealRelay(secret, stream.url, stream.headers, minHeight, format === 'hls')}`,
     };
   }));
-  return { channel, streams, filtered };
+  return { channel, streams, filtered, otherLanguage };
 }
 
 const ALLOWED_HEADERS = /^(user-agent|referer|origin|cookie|authorization|x-[a-z0-9-]+)$/i;

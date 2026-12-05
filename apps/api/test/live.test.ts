@@ -3,7 +3,7 @@ import { applyD1Migrations } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { app } from '../src/index';
-import { filterVariants, isSpanishChannel, normalizeManifestUrl, playlistHeight, playlistInfo, rewritePlaylist, relaySecret, streamFormat, verifyRelay } from '../src/lib/live';
+import { filterVariants, isSpanishChannel, normalizeManifestUrl, playlistHeight, playlistInfo, regionAcceptable, regionScore, rewritePlaylist, relaySecret, streamFormat, streamRegion, verifyRelay } from '../src/lib/live';
 import type { AppBindings } from '../src/types';
 
 const ADDON = 'https://live.addon.test';
@@ -198,6 +198,32 @@ describe('live TV addons', () => {
     expect(filterVariants(MASTER.split('\n'), 2160)).toEqual(['#EXTM3U', '']);
     expect(isSpanishChannel({ name: 'Telemundo', genres: [] })).toBe(true);
     expect(isSpanishChannel({ name: 'CNN', genres: ['News'] })).toBe(false);
+  });
+
+  it('places streams by country and audio language', () => {
+    // Real shapes from USA TV Next: US FAST services, Samsung TV Plus by country, and restreams.
+    expect(streamRegion('https://amg01438-amg01438c6-vizio-us-10897.playouts.now.amagi.tv/playlist.m3u8')).toBe('us');
+    expect(streamRegion('https://jmp2.uk/stvp-USBANWF')).toBe('us');
+    expect(streamRegion('https://jmp2.uk/stvp-DEBDNS4')).toBe('foreign');
+    expect(streamRegion('https://jmp2.uk/stvp-GBBDNN')).toBe('english');
+    expect(streamRegion('https://n18syndication.akamaized.net/bpk-tv/CNN_News18/output01/index.m3u8')).toBe('foreign');
+    expect(streamRegion('http://181.119.215.61:8000/play/a01h/index.m3u8')).toBe('ip');
+    expect(streamRegion('https://cdn-5.nxplay.com.br/tnt/index.m3u8')).toBe('foreign');
+    expect(streamRegion('https://vs-hls-pushb-ww.live.cf.md.bbci.co.uk/x=4/i=urn:bbc/pc_hd_abr_v2.m3u8')).toBe('english');
+    expect(streamRegion('https://turnerlive.warnermediacdn.com/hls/live/586495/cnngo/cnn_slate/VIDEO_0_3564000.m3u8')).toBe('us');
+    expect(streamRegion('https://d4bq78o8d5tf5.cloudfront.net/ABC_2020.m3u8')).toBe('unknown');
+
+    const en = (url: string, languages?: string[]) => regionAcceptable(regionScore(streamRegion(url), languages, 'en'), 'en');
+    expect(en('https://d4bq78o8d5tf5.cloudfront.net/ABC_2020.m3u8')).toBe(true);
+    expect(en('http://181.119.215.61:8000/play/a01h/index.m3u8')).toBe(false);
+    // A restream that declares English audio is fine; a US-looking feed in Spanish is not.
+    expect(en('http://181.119.215.61:8000/play/a01h/index.m3u8', ['en'])).toBe(true);
+    expect(en('https://d4bq78o8d5tf5.cloudfront.net/ABC_2020.m3u8', ['es'])).toBe(false);
+    expect(regionAcceptable(regionScore('ip', undefined, 'es'), 'es')).toBe(true);
+    expect(regionAcceptable(regionScore('foreign', ['pt'], 'all'), 'all')).toBe(true);
+    // US feeds outrank unknown ones for English.
+    expect(regionScore('us', undefined, 'en')).toBeGreaterThan(regionScore('unknown', undefined, 'en'));
+    expect(playlistInfo('#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",LANGUAGE="spa",NAME="Español"\n#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=1920x1080,AUDIO="a"\nv.m3u8').languages).toEqual(['es']);
   });
 
   it('detects stream formats', () => {
