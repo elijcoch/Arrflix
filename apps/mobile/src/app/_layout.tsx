@@ -1,4 +1,4 @@
-import { Stack, useRouter, useSegments, type ErrorBoundaryProps } from 'expo-router';
+import { Stack, type ErrorBoundaryProps } from 'expo-router';
 import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
@@ -10,36 +10,22 @@ installCrashReporter();
 
 function Routes() {
   const { ready, signedIn, profile } = useSession();
-  const router = useRouter();
-  const segments = useSegments();
-  // Choosing a profile unlocks the app, but the address stays on the sign-in/profile screen
-  // (now protected), which doesn't match a route. Move to Home once a profile is active.
   // If the app closed on an error last time, say what it was (helps report crashes).
   useEffect(() => {
     void takeLastError().then((last) => {
       if (last) Alert.alert('Arrflix closed unexpectedly', `Last time, Arrflix hit this error:\n\n${last.message}`);
     });
   }, []);
-  const inApp = segments[0] === '(tabs)' || segments[0] === 'title' || segments[0] === 'player';
-  useEffect(() => {
-    if (!ready || !signedIn || !profile || inApp) return;
-    // Let the protected screens swap first; navigating in the same frame can race the stack update.
-    const timer = setTimeout(() => {
-      try {
-        router.replace('/home');
-      } catch {
-        // The stack already moved to Home on its own.
-      }
-    }, 0);
-    return () => clearTimeout(timer);
-  }, [inApp, profile, ready, router, signedIn]);
   return (
     <>
       <StatusBar style="light" />
       {!ready ? <Loading label="Opening Arrflix" /> : (
         <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
+          {/* The start screen is always reachable: it redirects to sign-in, profiles or Home. */}
+          <Stack.Screen name="index" />
+          <Stack.Screen name="+not-found" />
           <Stack.Protected guard={!signedIn}>
-            <Stack.Screen name="index" />
+            <Stack.Screen name="sign-in" />
           </Stack.Protected>
           <Stack.Protected guard={signedIn && !profile}>
             <Stack.Screen name="profiles" />
