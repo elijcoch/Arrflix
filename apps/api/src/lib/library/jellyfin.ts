@@ -153,6 +153,19 @@ export async function verifyLibraryHandle(env: AppBindings, handle: string): Pro
  * H.264/AAC, direct-streaming the video when it already is H.264, and picks the audio track
  * that best matches the viewer's languages.
  */
+/**
+ * ISO 639-1 codes of the audio tracks in a library file, or null when the file doesn't label its
+ * audio languages (then it can't be ruled out).
+ */
+export function libraryAudioLanguages(match: LibraryMatch): string[] | null {
+  const audio = (match.mediaSource.MediaStreams ?? []).filter((stream) => stream.Type === 'Audio');
+  const languages = audio
+    .map((stream) => stream.Language?.toLowerCase() ?? '')
+    .filter((language) => language && language !== 'und')
+    .map((language) => ISO_639_2[language] ?? language);
+  return languages.length ? [...new Set(languages)] : null;
+}
+
 export async function libraryPlaybackUrl(env: AppBindings, match: LibraryMatch, audioLanguages: string[]): Promise<string> {
   const audio = (match.mediaSource.MediaStreams ?? []).filter((stream) => stream.Type === 'Audio');
   const preferred = audioLanguages

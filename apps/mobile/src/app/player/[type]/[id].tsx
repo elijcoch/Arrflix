@@ -10,6 +10,7 @@ import { isPictureInPictureSupported, useVideoPlayer, VideoAirPlayButton, VideoV
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, AppState, Platform, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { PlayerControls } from '../../../components/PlayerControls';
 import { PlayerOptions, sourceBadges, sourceFilters, sourceSummary } from '../../../components/PlayerOptions';
 import { Button, Empty, IconButton, Loading, Progress, colors, text } from '../../../components/ui';
 import { errorMessage } from '../../../lib/api';
@@ -275,6 +276,7 @@ function NativePlayback({
   const { profile } = useSession();
   const { width, height } = useWindowDimensions();
   const landscape = width > height;
+  const [controlsVisible, setControlsVisible] = useState(true);
   const source = useMemo<VideoSource>(() => ({
     uri: ready.uri,
     contentType: ready.format === 'hls' ? 'hls' : 'progressive',
@@ -452,8 +454,8 @@ function NativePlayback({
     })),
   ];
 
-  const controls = (
-    <View style={[styles.tools, landscape && styles.toolsOverlay]}>
+  const tools = (
+    <>
       {audioCount > 1 ? <IconButton icon="musical-notes-outline" label="Audio" onPress={() => setMenu('audio')} /> : null}
       <IconButton icon="text-outline" label="Subtitles" onPress={() => setMenu('subtitles')} />
       <IconButton icon="speedometer-outline" label={`Playback speed, ${speed}x`} onPress={() => setMenu('speed')} />
@@ -465,25 +467,25 @@ function NativePlayback({
           void view.current?.startPictureInPicture().catch((failure) => Alert.alert('Picture in Picture', errorMessage(failure)));
         }} />
       ) : null}
-    </View>
+      {next ? <IconButton icon="play-skip-forward" label={`Next episode, ${next.name}`} onPress={() => onNext(next)} /> : null}
+    </>
   );
 
   return (
     <>
-      {!landscape ? <PlayerBar title={title.title} subtitle={episodeLabel} close={close} openSources={openSources} /> : null}
       <View style={styles.video}>
         <VideoView
           ref={view}
           player={player}
           style={StyleSheet.absoluteFill}
-          nativeControls
+          nativeControls={false}
           fullscreenOptions={{ enable: false }}
           allowsPictureInPicture
           startsPictureInPictureAutomatically
           contentFit="contain"
         />
         {caption ? (
-          <View pointerEvents="none" style={[styles.captionWrap, landscape && styles.captionWrapLandscape]}>
+          <View pointerEvents="none" style={[styles.captionWrap, { bottom: controlsVisible ? (landscape ? 96 : 120) : 28 }]}>
             <Text style={[styles.caption, landscape && styles.captionLandscape]}>{caption}</Text>
           </View>
         ) : null}
@@ -491,29 +493,36 @@ function NativePlayback({
           <View style={[StyleSheet.absoluteFill, styles.videoError]}>
             <Empty title="This source couldn’t play" message="Try again for a fresh link, or choose a different source." action={retry} />
             {openSources ? <Button label="Choose another source" icon="options-outline" onPress={openSources} style={styles.errorButton} /> : null}
+            <Button label="Close player" icon="close" onPress={close} style={styles.errorButton} />
           </View>
         ) : (status === 'loading' && !hasStarted.current) || fallingBack.current ? (
-          <View pointerEvents="none" style={StyleSheet.absoluteFill}><Loading label="Buffering video" /></View>
-        ) : null}
-        {ended && next ? (
-          <View style={styles.next}>
-            <Text style={text.heading} accessibilityRole="header">Next episode</Text>
-            <Text numberOfLines={2} style={text.body}>{next.episodeNumber}. {next.name}</Text>
-            <Button
-              label={countdown !== null ? `Play next in ${countdown}` : 'Play next episode'}
-              icon="play" variant="light" onPress={() => onNext(next)}
-            />
-            <Button label="Cancel" onPress={() => { setCountdown(null); setEnded(false); }} />
+          <View style={StyleSheet.absoluteFill}>
+            <Loading label="Buffering video" />
+            <View style={styles.loadingClose}><IconButton icon="chevron-down" label="Close player" onPress={close} /></View>
           </View>
-        ) : null}
-        {landscape ? (
-          <View style={styles.overlayBar} pointerEvents="box-none">
-            <PlayerBar title={title.title} subtitle={episodeLabel} close={close} openSources={openSources} compact />
-          </View>
-        ) : null}
-        {landscape ? controls : null}
+        ) : (
+          <PlayerControls
+            player={player}
+            title={title.title}
+            subtitle={episodeLabel}
+            close={close}
+            captionOffset={setControlsVisible}
+            top={openSources ? <IconButton icon="options-outline" label="Sources and quality" onPress={openSources} /> : <View style={styles.spacer} />}
+            tools={tools}
+            footer={ended && next ? (
+              <View style={styles.next}>
+                <Text style={text.heading} accessibilityRole="header">Next episode</Text>
+                <Text numberOfLines={2} style={text.body}>{next.episodeNumber}. {next.name}</Text>
+                <Button
+                  label={countdown !== null ? `Play next in ${countdown}` : 'Play next episode'}
+                  icon="play" variant="light" onPress={() => onNext(next)}
+                />
+                <Button label="Cancel" onPress={() => { setCountdown(null); setEnded(false); }} />
+              </View>
+            ) : undefined}
+          />
+        )}
       </View>
-      {!landscape ? controls : null}
       {subtitleError ? <Text style={[text.error, styles.subtitleError]} accessibilityRole="alert">{subtitleError}</Text> : null}
       {menu === 'subtitles' ? (
         <PlayerOptions title="Subtitles" close={() => setMenu(null)} options={subtitleOptions} />
@@ -589,9 +598,9 @@ const styles = StyleSheet.create({
   toolsOverlay: { position: 'absolute', top: 54, right: 8, padding: 2, gap: 4, borderRadius: 23, backgroundColor: '#00000066' },
   overlayBar: { position: 'absolute', top: 0, left: 0, right: 0 },
   airplay: { width: 46, height: 46 },
-  next: { position: 'absolute', right: 16, bottom: 72, maxWidth: 300, padding: 14, gap: 6, borderRadius: 12, backgroundColor: '#181818F5' },
-  captionWrap: { position: 'absolute', left: 16, right: 16, bottom: 64, alignItems: 'center' },
-  captionWrapLandscape: { bottom: 52, left: 60, right: 60 },
+  next: { alignSelf: 'flex-end', maxWidth: 300, padding: 14, gap: 6, borderRadius: 12, backgroundColor: '#181818F5', marginBottom: 8 },
+  captionWrap: { position: 'absolute', left: 40, right: 40, alignItems: 'center' },
+  loadingClose: { position: 'absolute', top: 6, left: 10 },
   caption: {
     color: colors.white, fontSize: 17, lineHeight: 23, textAlign: 'center', fontWeight: '600',
     backgroundColor: '#000000A6', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 4, overflow: 'hidden',

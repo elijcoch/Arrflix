@@ -80,6 +80,31 @@ describe('media server library', () => {
     expect((await call(forged)).status).toBe(400);
   });
 
+  it('looks for a release in the profile\'s language when the library copy lacks it', async () => {
+    const searched: string[] = [];
+    mockServices((url) => {
+      if (url.origin === JF && url.pathname === '/Items') {
+        return Response.json({ Items: [{
+          Id: 'abc123', Name: 'The Matrix', Type: 'Movie', ProviderIds: { Tmdb: '603' },
+          MediaSources: [{ Id: 'ms1', Name: 'The Matrix 1080p', Size: 8e9, Path: '/movies/The Matrix (1999).mkv',
+            MediaStreams: [{ Type: 'Video', Index: 0, Height: 1080, Codec: 'h264' }, { Type: 'Audio', Index: 1, Language: 'jpn' }] }],
+        }] });
+      }
+      if (url.hostname !== 'api.themoviedb.org' && url.origin !== JF) {
+        searched.push(url.hostname);
+        return url.pathname.includes('checkcached') || url.hostname.includes('torbox')
+          ? Response.json({ success: true, data: [] })
+          : Response.json(url.hostname === 'api.knaben.org' ? { hits: [] } : url.pathname.startsWith('/dmm') ? [] : { streams: [] });
+      }
+      return undefined;
+    });
+    const res = await call('/api/stream/resolve', { method: 'POST', body: JSON.stringify({ tmdbId: 603, mediaType: 'movie' }) }, { TORBOX_API_KEY: 'tb-key' });
+    const body = await res.json<StreamResolveReadyResponse>();
+    // Release sources were searched first; with nothing found, the library copy still plays.
+    expect(searched).toContain('torrentio.strem.fun');
+    expect(body).toMatchObject({ status: 'ready', provider: 'jellyfin', mediaType: 'library' });
+  });
+
   it('plays a scoped library playlist and ranges on a receiver without an Arrflix session', async () => {
     mockServices((url, init) => {
       if (url.pathname === '/Videos/abc123/main.m3u8') {

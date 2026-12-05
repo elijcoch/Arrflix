@@ -6,6 +6,7 @@ import {
   type SeasonDetails,
   type StreamResolveReadyResponse,
   type StreamResolveRequest,
+  type StreamSource,
 } from '@arrflix/shared';
 import { labelHasPhrase, resolveEpisodeNumbering } from '../lib/anime';
 import { createCastPlaybackUrl } from '../lib/castPlayback';
@@ -15,7 +16,7 @@ import { discoverRankedSources, resolveEpisodeIdentity, type ScrapeQuery } from 
 import { getMediaDetails, getNamesakeEpisodeTitles, getSeasonDetails, KidsRestrictedError } from '../lib/tmdb';
 import { DebridDownloadFailedError, InvalidVideoSourceError, tryGetDebridProvider } from '../lib/debrid';
 import { selectBestVideoFile } from '../lib/ranker';
-import { findLibraryMatch, isJellyfinConfigured, libraryPlaybackUrl, libraryStreamSource } from '../lib/library/jellyfin';
+import { findLibraryMatch, isJellyfinConfigured, libraryAudioLanguages, libraryPlaybackUrl, libraryStreamSource } from '../lib/library/jellyfin';
 import { activeRequestProvider } from '../lib/library/requests';
 import { proxyDirectDownload, proxyHlsManifest } from '../lib/debrid/torbox';
 import {
@@ -24,7 +25,7 @@ import {
   resolveOrQueueSource,
 } from '../lib/streamResolver';
 import { requireActiveUser } from '../middleware/auth';
-import type { AppEnv } from '../types';
+import type { AppBindings, AppEnv } from '../types';
 
 export const streamRoutes = new Hono<AppEnv>();
 
@@ -134,7 +135,11 @@ streamRoutes.post('/stream/resolve', async (c) => {
 
   const audioLanguages = audioLanguagesForTitle(profileMode.preferences, details?.originalLanguage, resolvedIsAnime);
 
-  // The owner's own media server wins: instant, full quality, no debrid slot used.
+  // The owner's own media server wins (instant, full quality, no debrid slot used) unless its copy
+  // lacks the profile's audio language and a debrid service can look for one that has it. Then the
+  // library copy is still offered as a source.
+  let librarySource: StreamSource | null = null;
+  let libraryMatch: Awaited<ReturnType<typeof findLibraryMatch>> = null;
   if (libraryEnabled) {
     const match = await findLibraryMatch(c.env, {
       mediaType: body.mediaType, tmdbId: body.tmdbId, title, season: body.season, episode: body.episode,
@@ -142,21 +147,14 @@ streamRoutes.post('/stream/resolve', async (c) => {
       console.error(JSON.stringify({ message: 'library lookup failed', error: err instanceof Error ? err.message : String(err) }));
       return null;
     });
-    const librarySource = match ? libraryStreamSource(match) : null;
-    if (match && librarySource && (!body.preferredSourceId || body.preferredSourceId === librarySource.id)) {
-      const playbackUrl = await libraryPlaybackUrl(c.env, match, audioLanguages);
-      return c.json<StreamResolveReadyResponse>({
-        status: 'ready',
-        provider: 'jellyfin',
-        playbackUrl,
-        playbackFormat: 'hls',
-        castPlaybackUrl: await createCastPlaybackUrl(c.env, playbackUrl),
-        selectedSource: librarySource,
-        alternatives: [],
-        downloadId: match.itemId,
-        fileId: match.mediaSource.Id,
-        mediaType: 'library',
-      });
+    librarySource = match ? libraryStreamSource(match) : null;
+    libraryMatch = match;
+    const libraryLanguages = match ? libraryAudioLanguages(match) : null;
+    const libraryHasPreferredAudio = !libraryLanguages || !audioLanguages[0] || libraryLanguages.includes(audioLanguages[0]);
+    if (match && librarySource && (
+      body.preferredSourceId === librarySource.id || (!body.preferredSourceId && (libraryHasPreferredAudio || !provider))
+    )) {
+      return c.json(await libraryReadyResponse(c.env, match, librarySource, audioLanguages));
     }
     if (!provider) {
       const requestable = activeRequestProvider(c.env) !== null;
@@ -208,6 +206,9 @@ streamRoutes.post('/stream/resolve', async (c) => {
     resolveEpisodeIdentity(scrapeQuery, ctx),
   ]);
 
+  if (ranked.length === 0 && libraryMatch && librarySource) {
+    return c.json(await libraryReadyResponse(c.env, libraryMatch, librarySource, audioLanguages));
+  }
   if (ranked.length === 0) {
     return c.json(
       {
@@ -249,6 +250,10 @@ streamRoutes.post('/stream/resolve', async (c) => {
       .map((s) => s.id));
     playable = ranked.filter((s) => !unplayable.has(s.id));
   }
+  // Nothing better turned up: play the library copy after all.
+  if (playable.length === 0 && libraryMatch && librarySource) {
+    return c.json(await libraryReadyResponse(c.env, libraryMatch, librarySource, audioLanguages));
+  }
   // Every release found is a pack without this video, a trailer, or bait such as a disguised .exe.
   if (playable.length === 0) {
     return c.json({
@@ -278,7 +283,7 @@ streamRoutes.post('/stream/resolve', async (c) => {
 
   // If a release turns out not to contain a playable file, quietly move on to the next one.
   for (const [attempt, source] of attemptOrder.slice(0, MAX_ATTEMPTS).entries()) {
-    const alternatives = playable.filter((s) => s.id !== source.id);
+    const alternatives = [...playable.filter((s) => s.id !== source.id), ...(librarySource ? [librarySource] : [])];
     try {
       const resolved = await resolveOrQueueSource(c.env, source, alternatives, {
         season: body.season,
@@ -370,3 +375,24 @@ streamRoutes.post('/stream/heartbeat', async (c) => {
   }
   return c.json({ ok: true });
 });
+
+async function libraryReadyResponse(
+  env: AppBindings,
+  match: NonNullable<Awaited<ReturnType<typeof findLibraryMatch>>>,
+  source: StreamSource,
+  audioLanguages: string[],
+): Promise<StreamResolveReadyResponse> {
+  const playbackUrl = await libraryPlaybackUrl(env, match, audioLanguages);
+  return {
+    status: 'ready',
+    provider: 'jellyfin',
+    playbackUrl,
+    playbackFormat: 'hls',
+    castPlaybackUrl: await createCastPlaybackUrl(env, playbackUrl),
+    selectedSource: source,
+    alternatives: [],
+    downloadId: match.itemId,
+    fileId: match.mediaSource.Id,
+    mediaType: 'library',
+  };
+}
