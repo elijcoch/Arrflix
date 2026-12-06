@@ -3,6 +3,7 @@ import { applyD1Migrations } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { app } from '../src/index';
+import { randomCode } from '../src/lib/sessions';
 import type { AppBindings } from '../src/types';
 
 const ORIGIN = 'https://arrflix.example.test';
@@ -134,6 +135,17 @@ describe('built-in sign-in', () => {
     for (let i = 0; i < 10; i += 1) expect((await attempt('198.51.100.20', 'wrong')).status).toBe(401);
     expect((await attempt('198.51.100.20', 'correct horse battery')).status).toBe(429);
     expect((await attempt('198.51.100.21', 'correct horse battery')).status).toBe(200);
+  });
+
+  it('draws code characters without modulo bias', () => {
+    // 256 isn't a multiple of 31, so bytes 248-255 would favour the first eight characters: they're skipped.
+    const batches = [[255, 31], [30, 0]];
+    vi.spyOn(crypto, 'getRandomValues').mockImplementation(<T extends ArrayBufferView | null>(array: T) => {
+      (array as unknown as Uint8Array).set(batches.shift()!);
+      return array;
+    });
+    expect(randomCode(2)).toBe('A9');
+    expect(batches).toHaveLength(0);
   });
 
   it('accepts the owner login code only for the owner email', async () => {

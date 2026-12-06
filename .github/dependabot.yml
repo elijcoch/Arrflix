@@ -1,0 +1,29 @@
+# Weekly dependency updates, grouped so each ecosystem opens one pull request rather than dozens.
+# CI checks every pull request before you merge it.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+    # Expo pins React Native and its native modules to tested versions: upgrade them with
+    # `npx expo install --fix` instead of one package at a time.
+    ignore:
+      - dependency-name: expo
+        update-types: [version-update:semver-major]
+      - dependency-name: expo-*
+        update-types: [version-update:semver-major]
+      - dependency-name: react-native
+      - dependency-name: react-native-*
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ['*']

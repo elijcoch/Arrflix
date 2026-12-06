@@ -110,8 +110,15 @@ export async function reserveAuthAttempt(db: D1Database, key: string, maxAttempt
 
 /** Short human-friendly code without look-alike characters (0/O, 1/I/L). */
 export function randomCode(length: number, alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'): string {
-  const raw = crypto.getRandomValues(new Uint8Array(length));
-  return Array.from(raw, (byte) => alphabet[byte % alphabet.length]).join('');
+  // Reject bytes past the last whole multiple of the alphabet size so every character is equally likely.
+  const limit = 256 - (256 % alphabet.length);
+  let code = '';
+  while (code.length < length) {
+    for (const byte of crypto.getRandomValues(new Uint8Array(length))) {
+      if (byte < limit && code.length < length) code += alphabet[byte % alphabet.length];
+    }
+  }
+  return code;
 }
 
 export function randomDigits(length: number): string {

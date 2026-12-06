@@ -12,7 +12,7 @@
     "build": "npm --workspace=@arrflix/web run build",
     "build:api": "npm --workspace=@arrflix/api run build:check",
     "typecheck": "npm --workspace=@arrflix/shared run typecheck && npm --workspace=@arrflix/api run typecheck && npm --workspace=@arrflix/web run typecheck && npm --workspace=@arrflix/mobile run typecheck",
-    "test": "npm --workspace=@arrflix/api run test",
+    "test": "npm --workspace=@arrflix/api run test && npm --workspace=@arrflix/web run test",
     "cf-typegen": "npm --workspace=@arrflix/api run cf-typegen",
     "db:migrate:local": "npm --workspace=@arrflix/api run db:migrate:local",
     "db:migrate:remote": "npm --workspace=@arrflix/api run db:migrate:remote",

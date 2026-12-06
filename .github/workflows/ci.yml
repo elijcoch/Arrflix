@@ -34,6 +34,26 @@ jobs:
       - name: Bundle Worker (dry run)
         run: npm run build:api
 
+  mobile:
+    # Bundles the app's JavaScript for Android and iOS: catches broken imports and Metro errors
+    # that the typecheck misses, without the hour-long native builds.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Bundle the app
+        working-directory: apps/mobile
+        env:
+          CI: '1'
+        run: npx expo export --platform android --platform ios --output-dir "$RUNNER_TEMP/mobile-export"
+
   docker:
     runs-on: ubuntu-latest
     timeout-minutes: 30

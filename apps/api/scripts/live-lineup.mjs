@@ -14,9 +14,10 @@
  *   node scripts/live-lineup.mjs --dry-run  # print a summary only
  */
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 
 const SOURCES = {
@@ -282,14 +283,20 @@ async function main() {
   const file = join(dir, 'lineup.sql');
   try {
     writeFileSync(file, lines.join('\n'));
-    execFileSync('npx', ['wrangler', 'd1', 'execute', 'arrflix-db', local ? '--local' : '--remote', '--file', file, '--yes'], {
+    execFileSync(process.execPath, [wranglerBin(), 'd1', 'execute', 'arrflix-db', local ? '--local' : '--remote', '--file', file, '--yes'], {
       stdio: ['ignore', 'ignore', 'inherit'],
-      shell: process.platform === 'win32',
     });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
   console.log(`Saved ${total} channels to the ${local ? 'local' : 'production'} database.`);
+}
+
+/** Wrangler's own entry script, run with this Node so no shell is needed (npx is a .cmd on Windows). */
+function wranglerBin() {
+  const manifestPath = createRequire(import.meta.url).resolve('wrangler/package.json');
+  const { bin } = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  return join(dirname(manifestPath), typeof bin === 'string' ? bin : bin.wrangler);
 }
 
 main().catch((error) => {

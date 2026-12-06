@@ -52,7 +52,7 @@ Wrangler prints your address (e.g. `https://arrflix.<you>.workers.dev`). Open it
 
 The first `wrangler secret put` may ask to create the Worker; answer yes. To use your own domain, add it under **Workers & Pages → arrflix → Settings → Domains & Routes**.
 
-**Deploy from GitHub instead:** add `CLOUDFLARE_API_TOKEN` (template "Edit Cloudflare Workers", plus D1 edit) and `CLOUDFLARE_ACCOUNT_ID` as repository secrets. The **Deploy to Cloudflare** workflow then deploys every push to `main`. Worker secrets are still set once with `wrangler secret put`.
+**Deploy from GitHub instead:** add `CLOUDFLARE_API_TOKEN` (template "Edit Cloudflare Workers", plus D1 edit) and `CLOUDFLARE_ACCOUNT_ID` as repository secrets. The **Deploy to Cloudflare** workflow then deploys each push to `main` once CI passes on it. Worker secrets are still set once with `wrangler secret put`.
 
 ## Quick start: Docker
 
