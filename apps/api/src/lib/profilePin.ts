@@ -71,8 +71,9 @@ export async function getAccessibleProfile(
 }
 
 /**
- * Resolve optional profile access and Kids-restriction mode.
- * Fails closed when a supplied profileId does not exist or fails PIN verification.
+ * Resolve the requesting profile's access and Kids-restriction mode for media routes.
+ * Fails closed when no profile is given, so leaving it out can't lift Kids restrictions,
+ * and when the profile doesn't belong to the user or fails PIN verification.
  */
 export async function resolveRequestedProfileKidsMode(
   db: D1Database,
@@ -81,9 +82,7 @@ export async function resolveRequestedProfileKidsMode(
   unlockToken?: string,
 ): Promise<{ ok: true; kidsSafe: boolean; preferences: PlaybackPreferences } | { ok: false }> {
   const normalizedId = profileId?.trim();
-  if (!normalizedId) {
-    return { ok: true, kidsSafe: false, preferences: parseProfilePreferences(null) };
-  }
+  if (!normalizedId) return { ok: false };
   const profile = await getAccessibleProfile(db, normalizedId, userId, unlockToken);
   if (!profile) {
     return { ok: false };

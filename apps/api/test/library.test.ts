@@ -4,14 +4,16 @@ import { env } from 'cloudflare:workers';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { app } from '../src/index';
 import type { AppBindings } from '../src/types';
+import { addProfileForMediaRoute } from './ownerProfile';
 
 const JF = 'https://jellyfin.example.test';
 const base = { ...(env as unknown as AppBindings), JELLYFIN_URL: JF, JELLYFIN_API_KEY: 'jf-secret-key', TORBOX_API_KEY: '' } as AppBindings;
 
-function call(path: string, init: RequestInit = {}, overrides: Partial<AppBindings> = {}) {
+async function call(path: string, init: RequestInit = {}, overrides: Partial<AppBindings> = {}): Promise<Response> {
   const headers = new Headers(init.headers);
   if (init.body) headers.set('Content-Type', 'application/json');
-  return Promise.resolve(app.fetch(new Request(`http://localhost${path}`, { ...init, headers }), { ...base, ...overrides }));
+  await addProfileForMediaRoute(path, headers, (mePath) => call(mePath, {}, overrides));
+  return app.fetch(new Request(`http://localhost${path}`, { ...init, headers }), { ...base, ...overrides });
 }
 
 const tmdbMovie = {

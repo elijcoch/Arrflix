@@ -13,7 +13,7 @@ import { TrailerFrame } from './TrailerFrame';
 
 interface HeroBillboardProps {
   item: MediaItem;
-  profileId?: string;
+  profileId: string;
   inMyList: boolean;
   listPending: boolean;
   trailerEnabled: boolean;

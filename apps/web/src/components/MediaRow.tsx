@@ -85,7 +85,7 @@ export function MediaRowSkeleton() {
 interface MediaRowProps {
   title: string;
   items: MediaItem[];
-  profileId?: string;
+  profileId: string;
   myListKeys: Set<string>;
   pendingItems: ReadonlySet<string>;
   featured?: MediaItem | null;

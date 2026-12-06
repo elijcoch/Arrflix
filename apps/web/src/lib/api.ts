@@ -249,48 +249,25 @@ export const api = {
     ),
 
   // TMDB Catalogs
-  getCatalog: (tab: 'home' | 'anime' | 'movies' | 'tv', profileId?: string, signal?: AbortSignal) => {
-    const qs = profileId ? `?profileId=${encodeURIComponent(profileId)}` : '';
-    const path = `/api/tmdb/${tab}${qs}`;
-    const init: RequestInit = { cache: 'no-cache', signal };
-    return profileId
-      ? requestProfileJson<CatalogResponse>(profileId, path, init)
-      : requestJson<CatalogResponse>(path, init);
+  // TMDB routes require the profile (sent as X-Profile-Id); the query keeps cached responses per profile.
+  getCatalog: (tab: 'home' | 'anime' | 'movies' | 'tv', profileId: string, signal?: AbortSignal) =>
+    requestProfileJson<CatalogResponse>(profileId, `/api/tmdb/${tab}?profileId=${encodeURIComponent(profileId)}`, { cache: 'no-cache', signal }),
+  searchCatalog: (query: string, profileId: string, page = 1) => {
+    const params = new URLSearchParams({ q: query, page: String(page), profileId });
+    return requestProfileJson<SearchResponse>(profileId, `/api/tmdb/search?${params.toString()}`);
   },
-  searchCatalog: (query: string, profileId?: string, page = 1) => {
-    const params = new URLSearchParams({ q: query, page: String(page) });
-    if (profileId) params.set('profileId', profileId);
-    const path = `/api/tmdb/search?${params.toString()}`;
-    return profileId
-      ? requestProfileJson<SearchResponse>(profileId, path)
-      : requestJson<SearchResponse>(path);
-  },
-  getMediaDetails: (mediaType: MediaType, tmdbId: number, profileId?: string) => {
-    const qs = profileId ? `?profileId=${encodeURIComponent(profileId)}` : '';
-    const path = `/api/tmdb/details/${mediaType}/${tmdbId}${qs}`;
-    return profileId
-      ? requestProfileJson<MediaDetails>(profileId, path)
-      : requestJson<MediaDetails>(path);
-  },
-  getSeasonDetails: (tmdbId: number, seasonNumber: number, profileId?: string) => {
-    const qs = profileId ? `?profileId=${encodeURIComponent(profileId)}` : '';
-    const path = `/api/tmdb/tv/${tmdbId}/season/${seasonNumber}${qs}`;
-    return profileId
-      ? requestProfileJson<SeasonDetails>(profileId, path)
-      : requestJson<SeasonDetails>(path);
-  },
+  getMediaDetails: (mediaType: MediaType, tmdbId: number, profileId: string) =>
+    requestProfileJson<MediaDetails>(profileId, `/api/tmdb/details/${mediaType}/${tmdbId}?profileId=${encodeURIComponent(profileId)}`),
+  getSeasonDetails: (tmdbId: number, seasonNumber: number, profileId: string) =>
+    requestProfileJson<SeasonDetails>(profileId, `/api/tmdb/tv/${tmdbId}/season/${seasonNumber}?profileId=${encodeURIComponent(profileId)}`),
 
   // Streaming & Subtitles
-  resolveStream: (payload: StreamResolveRequest, signal?: AbortSignal) => {
-    const init: RequestInit = {
+  resolveStream: (payload: StreamResolveRequest & { profileId: string }, signal?: AbortSignal) =>
+    requestProfileJson<StreamResolveResponse>(payload.profileId, '/api/stream/resolve', {
       method: 'POST',
       body: JSON.stringify(payload),
       signal,
-    };
-    return payload.profileId
-      ? requestProfileJson<StreamResolveResponse>(payload.profileId, '/api/stream/resolve', init)
-      : requestJson<StreamResolveResponse>('/api/stream/resolve', init);
-  },
+    }),
   getStreamStatus: (
     downloadId: string,
     mediaType: 'torrent' | 'usenet',

@@ -536,7 +536,7 @@ export function App() {
         // Start from the beginning if progress can't be loaded.
       }
     }
-    if (item.mediaType === 'tv' && history.length > 0) {
+    if (profileId && item.mediaType === 'tv' && history.length > 0) {
       details = await api.getMediaDetails(item.mediaType, item.id, profileId).catch(() => null);
     }
     const point = resumePointFor(item.mediaType, history, details?.seasons);

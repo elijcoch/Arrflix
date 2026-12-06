@@ -5,17 +5,17 @@ import worker, { app } from '../src/index';
 import { rankStreamSources, selectBestVideoFile } from '../src/lib/ranker';
 import { convertSrtToVtt, extractSubtitleFromZip, searchExternalSubtitles } from '../src/lib/subtitles';
 import type { AppBindings } from '../src/types';
+import { addProfileForMediaRoute } from './ownerProfile';
 
-function apiRequest(path: string, init: RequestInit = {}): Promise<Response> {
+async function apiRequest(path: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers);
   if (init.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
-  return Promise.resolve(
-    app.fetch(
-      new Request(`http://localhost${path}`, { ...init, headers }),
-      env as unknown as AppBindings,
-    ),
+  await addProfileForMediaRoute(path, headers, (mePath) => apiRequest(mePath));
+  return app.fetch(
+    new Request(`http://localhost${path}`, { ...init, headers }),
+    env as unknown as AppBindings,
   );
 }
 

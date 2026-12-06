@@ -16,7 +16,7 @@ import { RibbonBadge } from './BrandMark';
 
 interface MediaCardProps {
   item: MediaItem;
-  profileId?: string;
+  profileId: string;
   inMyList: boolean;
   listPending: boolean;
   eager?: boolean;

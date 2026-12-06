@@ -4,13 +4,17 @@ import { env } from 'cloudflare:workers';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { app } from '../src/index';
 import type { AppBindings } from '../src/types';
+import { firstProfileId } from './ownerProfile';
 
 const ZIP = 'a1'.repeat(20);
 const GOOD = 'b2'.repeat(20);
 
 describe('unplayable releases', () => {
+  // Stream resolution requires a profile, as the apps always send one.
+  let profile: Record<string, string> = {};
   beforeAll(async () => {
     await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
+    profile = { 'X-Profile-Id': await firstProfileId((path) => Promise.resolve(app.fetch(new Request(`http://localhost${path}`), env as unknown as AppBindings))) };
   });
   afterEach(() => vi.restoreAllMocks());
 
@@ -58,7 +62,7 @@ describe('unplayable releases', () => {
     });
 
     const res = await app.fetch(new Request('http://localhost/api/stream/resolve', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tmdbId: 4242, mediaType: 'movie' }),
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...profile }, body: JSON.stringify({ tmdbId: 4242, mediaType: 'movie' }),
     }), env as unknown as AppBindings);
     expect(res.status).toBe(200);
     const body = await res.json<StreamResolveReadyResponse>();
@@ -98,7 +102,7 @@ describe('unplayable releases', () => {
     });
 
     const res = await app.fetch(new Request('http://localhost/api/stream/resolve', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tmdbId: 4343, mediaType: 'movie' }),
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...profile }, body: JSON.stringify({ tmdbId: 4343, mediaType: 'movie' }),
     }), env as unknown as AppBindings);
     expect(res.status).toBe(200);
     const body = await res.json<StreamResolveReadyResponse>();
@@ -139,7 +143,7 @@ describe('unplayable releases', () => {
     });
 
     const res = await app.fetch(new Request('http://localhost/api/stream/resolve', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tmdbId: 4444, mediaType: 'movie' }),
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...profile }, body: JSON.stringify({ tmdbId: 4444, mediaType: 'movie' }),
     }), env as unknown as AppBindings);
     expect(res.status).toBe(502);
     expect(deleted).toEqual([{ torrent_id: 77, operation: 'delete' }]);
@@ -173,7 +177,7 @@ describe('unplayable releases', () => {
     });
 
     const res = await app.fetch(new Request('http://localhost/api/stream/resolve', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tmdbId: 4545, mediaType: 'movie' }),
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...profile }, body: JSON.stringify({ tmdbId: 4545, mediaType: 'movie' }),
     }), env as unknown as AppBindings);
     expect(res.status).toBe(404);
     expect(created).toHaveLength(0);
@@ -209,7 +213,7 @@ describe('unplayable releases', () => {
       return Response.json({ streams: [] });
     });
     const resolve = (preferredSourceId?: string) => app.fetch(new Request('http://localhost/api/stream/resolve', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tmdbId: 4646, mediaType: 'movie', preferredSourceId }),
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...profile }, body: JSON.stringify({ tmdbId: 4646, mediaType: 'movie', preferredSourceId }),
     }), env as unknown as AppBindings);
 
     const picked = await resolve(`stremthru_${ZIP}_3`);
@@ -253,7 +257,7 @@ describe('unplayable releases', () => {
       return Response.json({ streams: [] });
     });
     const resolve = (searchEarly?: boolean) => app.fetch(new Request('http://localhost/api/stream/resolve', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tmdbId: 4747, mediaType: 'movie', searchEarly }),
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...profile }, body: JSON.stringify({ tmdbId: 4747, mediaType: 'movie', searchEarly }),
     }), env as unknown as AppBindings);
     expect((await resolve()).status).toBe(404);
     const early = await resolve(true);

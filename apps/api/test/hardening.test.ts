@@ -102,6 +102,25 @@ describe('Hardening', () => {
     })).status).toBe(400);
   });
 
+  it('refuses media routes without a profile, so leaving it out cannot lift Kids restrictions', async () => {
+    // Signing in creates the owner's profile; these requests still name none.
+    expect((await (await apiRequest('/api/auth/me')).json<AuthSession>()).profiles).not.toHaveLength(0);
+    const requests: Array<[string, RequestInit?]> = [
+      ['/api/tmdb/home'],
+      ['/api/tmdb/search?q=matrix'],
+      ['/api/tmdb/details/movie/603'],
+      ['/api/tmdb/tv/1399/season/1'],
+      ['/api/stream/resolve', { method: 'POST', body: JSON.stringify({ tmdbId: 603, mediaType: 'movie' }) }],
+      ['/api/live/guide'],
+      ['/api/live/resolve', { method: 'POST', body: JSON.stringify({ channelId: 'any' }) }],
+    ];
+    for (const [path, init] of requests) {
+      expect((await apiRequest(path, init)).status, path).toBe(403);
+      // A profile that isn't the user's is refused the same way.
+      expect((await apiRequest(path, { ...init, headers: { 'X-Profile-Id': crypto.randomUUID() } })).status, path).toBe(403);
+    }
+  });
+
   it('only honours DEV_USER_EMAIL bypass on local hosts', async () => {
     expect(isLocalDevHost('localhost')).toBe(true);
     expect(isLocalDevHost('127.0.0.1')).toBe(true);
