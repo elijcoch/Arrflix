@@ -19,6 +19,19 @@ updates:
         update-types: [version-update:semver-major]
       - dependency-name: react-native
       - dependency-name: react-native-*
+      # The web app stays on React 18 while the mobile app follows Expo's React (see .npmrc), and
+      # react, react-dom and their types must move together: plan major upgrades by hand.
+      - dependency-name: react
+        update-types: [version-update:semver-major]
+      - dependency-name: react-dom
+        update-types: [version-update:semver-major]
+      - dependency-name: '@types/react'
+        update-types: [version-update:semver-major]
+      - dependency-name: '@types/react-dom'
+        update-types: [version-update:semver-major]
+      # A TypeScript major changes the compiler for every workspace: upgrade deliberately.
+      - dependency-name: typescript
+        update-types: [version-update:semver-major]
 
   - package-ecosystem: github-actions
     directory: /
