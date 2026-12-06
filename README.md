@@ -65,6 +65,8 @@ docker compose up -d
 
 Open `http://<server-ip>:8787` and sign in with the owner code. This runs the same Worker code in [workerd](https://github.com/cloudflare/workerd), Cloudflare's open-source runtime, with the database stored in the `arrflix-data` volume. Put a reverse proxy (Caddy, Nginx Proxy Manager, Traefik) with HTTPS in front if you use it outside your home network.
 
+Sign-in attempts are rate-limited per client IP. Behind a reverse proxy, every request comes from the proxy's address, so set `CLIENT_IP_HEADER` in `.env` to the header your proxy uses for the visitor's address: `X-Forwarded-For` (Caddy, Traefik, Nginx Proxy Manager), `X-Real-IP`, or `CF-Connecting-IP` for a Cloudflare Tunnel. Only set it when port 8787 is reachable through that proxy alone, since anyone connecting directly could otherwise choose their own IP. Live TV streams are never fetched from private network addresses (your LAN, `localhost`, Docker service names), so an addon whose streams are served from your own network won't play.
+
 ## Configuration
 
 Set these as Worker secrets (`npx wrangler secret put NAME`), in `.env` for Docker, or in `apps/api/.dev.vars` for local development.

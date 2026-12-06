@@ -177,6 +177,25 @@ describe('live TV addons', () => {
     expect((await verifyRelay(key, segment!.slice('/api/live/relay/'.length)))?.u).toBe('https://cdn.test/a/seg1.ts');
   });
 
+  it('never relays to private network addresses, directly or through a redirect', async () => {
+    const requested: string[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input instanceof Request ? input.url : input);
+      requested.push(url);
+      if (url === 'https://cdn.test/hop') return new Response(null, { status: 302, headers: { Location: 'http://169.254.169.254/latest/meta-data/' } });
+      return new Response('secret', { headers: { 'Content-Type': 'video/mp2t' } });
+    });
+    const key = await relaySecret(bindings);
+    const playlist = '#EXTM3U\n#EXTINF:6,\nhttp://192.168.1.1/admin\n#EXTINF:6,\nhttp://jellyfin:8096/System/Info\n#EXTINF:6,\nhttps://cdn.test/hop\n';
+    const out = await rewritePlaylist(key, playlist, 'https://cdn.test/a.m3u8');
+    const relays = out.split('\n').filter((line) => line.startsWith('/api/live/relay/'));
+    expect(relays).toHaveLength(3);
+    for (const relay of relays) {
+      expect((await call(relay, { headers: adminHeaders })).status).toBe(502);
+    }
+    expect(requested).toEqual(['https://cdn.test/hop']);
+  });
+
   it('keeps authorization scoped to the source origin and rejects a master that has fallen below the minimum', async () => {
     const key = await relaySecret(bindings);
     const out = await rewritePlaylist(key, '#EXTM3U\n#EXTINF:6,\nhttps://segments.test/seg.ts\n', 'https://cdn.test/playlist', {

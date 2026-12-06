@@ -23,7 +23,17 @@ fi
 
 npx wrangler d1 migrations apply arrflix-db --local --persist-to /data
 
+# The Worker listens on loopback only. docker/proxy.mjs owns the public port: it sets the client IP
+# that sign-in rate limits use and refuses /__scheduled, so only this container can run the cleanup.
 # Debrid cleanup normally runs on a Cloudflare cron; trigger it every 6 hours here.
-( while sleep 21600; do wget -q -O /dev/null "http://127.0.0.1:8787/__scheduled?cron=0+*/6+*+*+*" || true; done ) &
+( while sleep 21600; do wget -q -O /dev/null "http://127.0.0.1:8788/__scheduled?cron=0+*/6+*+*+*" || true; done ) &
 
-exec npx wrangler dev --ip 0.0.0.0 --port 8787 --persist-to /data --test-scheduled --show-interactive-dev-session=false
+npx wrangler dev --ip 127.0.0.1 --port 8788 --persist-to /data --test-scheduled --show-interactive-dev-session=false &
+worker=$!
+node /app/docker/proxy.mjs &
+proxy=$!
+trap 'kill "$worker" "$proxy" 2>/dev/null; exit 0' INT TERM
+# Exit (so Docker restarts the container) if either process stops.
+while kill -0 "$worker" 2>/dev/null && kill -0 "$proxy" 2>/dev/null; do sleep 5; done
+kill "$worker" "$proxy" 2>/dev/null || true
+exit 1

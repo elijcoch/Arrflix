@@ -20,6 +20,10 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/;
 const LOGIN_CODE_TTL_SECONDS = 10 * 60;
 const RESEND_INTERVAL_SECONDS = 60;
 const MAX_CODE_ATTEMPTS = 5;
+// Each code allows MAX_CODE_ATTEMPTS guesses, so this bounds guesses per address to 25 an hour,
+// however many IPs an attacker uses to request fresh codes.
+const MAX_CODES_PER_EMAIL = 5;
+const CODE_WINDOW_SECONDS = 60 * 60;
 
 sessionRoutes.use('/auth/*', async (c, next) => {
   c.header('Cache-Control', 'no-store');
@@ -86,6 +90,8 @@ sessionRoutes.post('/auth/email/start', async (c) => {
     .bind(email).first<{ sent_at: number; attempts: number }>();
   // Throttle resends, unless the last code was locked by too many wrong guesses.
   if (existing && now - existing.sent_at < RESEND_INTERVAL_SECONDS && existing.attempts < MAX_CODE_ATTEMPTS) return accepted;
+  // Silently stop issuing codes past the hourly cap: an error here would reveal that the address has access.
+  if (!await reserveAuthAttempt(c.env.DB, `email-code:${email}`, MAX_CODES_PER_EMAIL, CODE_WINDOW_SECONDS)) return accepted;
 
   const code = randomDigits(6);
   await c.env.DB.prepare(`
@@ -107,6 +113,9 @@ sessionRoutes.post('/auth/email/verify', async (c) => {
   const code = typeof body?.code === 'string' ? body.code.replace(/\s+/g, '') : '';
   if (!body || !email || !/^\d{6}$/.test(code)) {
     return c.json({ error: 'Enter the 6-digit code from your email.', code: 'INVALID_INPUT' }, 400);
+  }
+  if (!await reserveAuthAttempt(c.env.DB, `email-verify:${clientIp(c)}`, 20, 15 * 60)) {
+    return c.json({ error: 'Too many sign-in attempts. Try again in a few minutes.', code: 'RATE_LIMITED' }, 429);
   }
   const db = c.env.DB;
   const now = Math.floor(Date.now() / 1000);
@@ -130,7 +139,7 @@ sessionRoutes.post('/auth/owner/verify', async (c) => {
   const owner = ownerEmail(c.env);
   const body = await c.req.json<SignInRequest>().catch(() => null);
   if (!configured || !owner || !body) return c.json({ error: 'Owner code sign-in is not enabled.', code: 'DISABLED' }, 400);
-  if (!await reserveAuthAttempt(c.env.DB, 'owner-code', 10, 60 * 60)) {
+  if (!await reserveAuthAttempt(c.env.DB, `owner-code:${clientIp(c)}`, 10, 60 * 60)) {
     return c.json({ error: 'Too many attempts. Try again later.', code: 'RATE_LIMITED' }, 429);
   }
   const email = normalizeEmail(body.email);

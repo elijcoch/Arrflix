@@ -102,6 +102,40 @@ describe('built-in sign-in', () => {
     expect((await call('/api/auth/me', { bearer: token })).status).toBe(200);
   });
 
+  it('caps fresh codes per address so lockouts cannot be reset into a brute force', async () => {
+    const sent = captureEmails();
+    const wrong = (code: string) => (code === '000000' ? '111111' : '000000');
+    for (let round = 0; round < 6; round += 1) {
+      // A different IP each round, as a distributed attacker would use.
+      const ip = { 'CF-Connecting-IP': `203.0.113.${round + 1}` };
+      expect((await call('/api/auth/email/start', { method: 'POST', headers: ip, body: JSON.stringify({ email: OWNER }) })).status).toBe(200);
+      const code = sent.at(-1)!.code;
+      for (let i = 0; i < 5; i += 1) {
+        await call('/api/auth/email/verify', { method: 'POST', headers: ip, body: JSON.stringify({ email: OWNER, code: wrong(code) }) });
+      }
+    }
+    // Five codes an hour, then the same accepted response but no email.
+    expect(sent).toHaveLength(5);
+  });
+
+  it('rate-limits code guesses per IP across addresses', async () => {
+    const ip = { 'CF-Connecting-IP': '198.51.100.7' };
+    for (let i = 0; i < 20; i += 1) {
+      const res = await call('/api/auth/email/verify', { method: 'POST', headers: ip, body: JSON.stringify({ email: `user${i}@example.test`, code: '123456' }) });
+      expect(res.status).toBe(401);
+    }
+    expect((await call('/api/auth/email/verify', { method: 'POST', headers: ip, body: JSON.stringify({ email: OWNER, code: '123456' }) })).status).toBe(429);
+    expect((await call('/api/auth/email/verify', { method: 'POST', headers: { 'CF-Connecting-IP': '198.51.100.8' }, body: JSON.stringify({ email: OWNER, code: '123456' }) })).status).toBe(401);
+  });
+
+  it('limits owner-code attempts per IP, so one client cannot lock the owner out', async () => {
+    const attempt = (ip: string, code: string) =>
+      call('/api/auth/owner/verify', { method: 'POST', headers: { 'CF-Connecting-IP': ip }, body: JSON.stringify({ email: OWNER, code }) });
+    for (let i = 0; i < 10; i += 1) expect((await attempt('198.51.100.20', 'wrong')).status).toBe(401);
+    expect((await attempt('198.51.100.20', 'correct horse battery')).status).toBe(429);
+    expect((await attempt('198.51.100.21', 'correct horse battery')).status).toBe(200);
+  });
+
   it('accepts the owner login code only for the owner email', async () => {
     const attempt = (email: string, code: string) =>
       call('/api/auth/owner/verify', { method: 'POST', body: JSON.stringify({ email, code }) });

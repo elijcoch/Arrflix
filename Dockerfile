@@ -21,6 +21,7 @@ COPY apps/api apps/api
 COPY apps/web apps/web
 RUN npm run build
 
+COPY docker/proxy.mjs docker/proxy.mjs
 COPY docker/entrypoint.sh /usr/local/bin/arrflix-entrypoint
 RUN chmod +x /usr/local/bin/arrflix-entrypoint
 

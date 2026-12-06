@@ -5,6 +5,7 @@ import {
 } from '@arrflix/shared';
 import type { AppBindings } from '../types';
 import { getEdgeCache, setEdgeCache } from './edgeCache';
+import { isPublicHttpUrl } from './publicHost';
 import { fastAddon, fastAddonJson, fastLiveChannels, fastRegionOf, forgetPlexToken, isFastAddonId, isFastManifestId, isFastUrl, resolveFastMedia } from './liveFast';
 
 /**
@@ -1072,6 +1073,9 @@ async function fetchMedia(url: string, provided?: Record<string, string>, signal
     requestHeaders = { ...(real.headers ?? {}), ...(provided ?? {}) };
   }
   for (let hop = 0; hop < 5; hop++) {
+    // Stream URLs, playlist entries and redirects come from third-party addons: never let them
+    // reach this server's own network (the Docker self-host can see the LAN).
+    if (!isPublicHttpUrl(target)) throw new LiveError('This channel points to a private network address.', 400);
     if (budget) {
       if (budget.left === 0) {
         budget.exhausted = true;
