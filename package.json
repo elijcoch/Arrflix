@@ -20,7 +20,7 @@
     "live:lineup": "npm --workspace=@arrflix/api run live:lineup"
   },
   "devDependencies": {
-    "typescript": "^5.9.3"
+    "typescript": "^7.0.2"
   },
   "allowScripts": {
     "esbuild@0.28.2": true,
