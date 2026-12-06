@@ -16,6 +16,8 @@ function call(path: string, init: RequestInit = {}) {
 
 const MASTER_1080 = '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080\nhd/index.m3u8\n';
 const PLUTO_MASTER = '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=3321280\n3321280/playlist.m3u8?sid=s1\n';
+const PLUTO_VARIANT = '#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="https://cdn.pluto.test/channel.key"\n#EXTINF:6,\nhttps://cdn.pluto.test/segment.ts\n';
+const PLUTO_KEY = Uint8Array.from({ length: 16 }, (_, index) => 0xf0 + index);
 
 describe('Free US TV', () => {
   let profileHeaders: Record<string, string> = {};
@@ -75,8 +77,15 @@ describe('Free US TV', () => {
         return Response.json({ sessionToken: `jwt-${boots}`, stitcherParams: `clientID=c${boots}&country=US`, servers: { stitcher: 'https://stitcher.pluto.test' } });
       }
       if (url.hostname === 'stitcher.pluto.test') {
+        if (url.pathname.endsWith('/playlist.m3u8')) {
+          return new Response(PLUTO_VARIANT, { headers: { 'Content-Type': 'application/x-mpegURL' } });
+        }
         expect(url.searchParams.get('jwt')).toBe(`jwt-${boots}`);
         return new Response(PLUTO_MASTER, { headers: { 'Content-Type': 'application/vnd.apple.mpegurl' } });
+      }
+      if (url.href === 'https://cdn.pluto.test/channel.key') {
+        // Pluto's CDN can label a binary AES key with the same content type as a playlist.
+        return new Response(PLUTO_KEY, { headers: { 'Content-Type': 'application/vnd.apple.mpegurl' } });
       }
       throw new Error(`Unexpected fetch ${url}`);
     });
@@ -91,7 +100,16 @@ describe('Free US TV', () => {
     for (let i = 0; i < 2; i++) {
       const playlist = await call(pluto.relayUrl, { headers: profileHeaders });
       expect(playlist.status).toBe(200);
-      expect(await playlist.text()).toMatch(/\/api\/live\/relay\//);
+      const variantUrl = (await playlist.text()).split('\n')[2]!;
+      expect(variantUrl).toMatch(/^\/api\/live\/relay\//);
+      const variant = await call(variantUrl, { headers: profileHeaders });
+      expect(variant.status).toBe(200);
+      const keyUrl = /URI="(\/api\/live\/relay\/[^"]+)"/.exec(await variant.text())?.[1];
+      expect(keyUrl).toBeDefined();
+      const key = await call(keyUrl!, { headers: profileHeaders });
+      expect(key.status).toBe(200);
+      expect(key.headers.get('Content-Type')).toBe('application/octet-stream');
+      expect(new Uint8Array(await key.arrayBuffer())).toEqual(PLUTO_KEY);
     }
     expect(boots - before).toBe(2);
     await call(`/api/profiles/${profileHeaders['X-Profile-Id']}`, { method: 'PATCH', headers: profileHeaders, body: JSON.stringify({ preferences: { liveMinQuality: '1080p' } }) });

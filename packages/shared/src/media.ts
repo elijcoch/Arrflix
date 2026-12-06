@@ -96,6 +96,9 @@ export interface CatalogResponse {
   rows: CatalogRow[];
 }
 
+/** How often a visible catalog checks the server for new rows and rankings. */
+export const CATALOG_REFRESH_INTERVAL_MS = 15 * 60_000;
+
 export interface SearchResponse {
   page: number;
   totalPages: number;

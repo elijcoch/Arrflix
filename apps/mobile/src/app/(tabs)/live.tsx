@@ -1,7 +1,7 @@
 import { LIVE_COUNTRIES, type LiveChannel, type LiveLanguage, type LiveMinQuality, type PlaybackPreferences } from '@arrflix/shared';
 import { useRouter } from 'expo-router';
-import { useEffect, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useCallback, useEffect, useState } from 'react';
+import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LiveGuide } from '../../components/LiveGuide';
 import { Button, Icon, IconButton, Screen, colors, tap, text } from '../../components/ui';
@@ -15,19 +15,23 @@ export default function LiveScreen() {
   const router = useRouter();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const minQuality = profile?.preferences.liveMinQuality ?? '1080p';
+  const country = LIVE_COUNTRIES[profile?.preferences.liveCountry ?? 'us'];
 
-  const play = (channel: LiveChannel, list: LiveChannel[]) => {
+  const play = useCallback((channel: LiveChannel, list: LiveChannel[]) => {
     tap();
     setLiveChannelList(api, list);
     router.push({ pathname: '/live/[id]', params: { id: channel.id } });
-  };
+  }, [api, router]);
 
   return (
     <Screen>
       <View style={styles.header}>
         <View style={styles.headingRow}>
-          <Icon name="radio-outline" size={24} color={colors.red} />
-          <Text style={text.heading} accessibilityRole="header">Live TV</Text>
+          <View style={styles.headerIcon}><Icon name="radio-outline" size={21} color="#FF6C75" /></View>
+          <View style={styles.headingText}>
+            <Text style={styles.title} accessibilityRole="header">Live TV</Text>
+            <Text numberOfLines={1} style={styles.lineupLabel}>{country} · {minQuality === 'any' ? 'Any quality' : `${minQuality}+`}</Text>
+          </View>
         </View>
         <Pressable
           accessibilityRole="button"
@@ -36,7 +40,7 @@ export default function LiveScreen() {
           style={({ pressed }) => [styles.settingsButton, pressed && { opacity: 0.65 }]}
         >
           <Icon name="options-outline" size={18} color={colors.white} />
-          <Text style={styles.settingsLabel}>{minQuality === 'any' ? 'Any quality' : `${minQuality}+`}</Text>
+          <Text style={styles.settingsLabel}>Settings</Text>
         </Pressable>
       </View>
 
@@ -69,6 +73,7 @@ function LiveSettings({ preferences, profileId, close }: {
   const { updateProfile } = useSession();
   const [genres, setGenres] = useState<string[]>([]);
   const [country, setCountry] = useState(preferences.liveCountry);
+  const [choosingCountry, setChoosingCountry] = useState(false);
   const [international, setInternational] = useState(preferences.liveIncludeInternational);
   const [location, setLocation] = useState(preferences.liveLocation ?? { city: '', region: '', postalCode: '' });
   const [language, setLanguage] = useState(preferences.liveLanguage);
@@ -104,27 +109,31 @@ function LiveSettings({ preferences, profileId, close }: {
 
   return (
     <Modal visible transparent animationType="slide" onRequestClose={close}>
-      <View style={styles.sheetBackdrop}>
-        <SafeAreaView edges={['bottom']} style={styles.sheet}>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.sheetBackdrop}>
+        <SafeAreaView edges={['bottom']} style={styles.sheet} accessibilityViewIsModal>
           <View style={styles.sheetHeader}>
             <Text style={text.heading} accessibilityRole="header">Live TV settings</Text>
             <IconButton icon="close" label="Close" onPress={close} />
           </View>
-          <ScrollView contentContainerStyle={styles.sheetBody}>
+          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.sheetBody}>
             <Text style={styles.sectionLabel}>Country</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.chips, { flexWrap: 'nowrap' }]}>
-              {Object.entries(LIVE_COUNTRIES).map(([code, name]) => (
-                <Pressable
-                  key={code}
-                  accessibilityRole="radio"
-                  accessibilityState={{ selected: country === code }}
-                  onPress={() => { tap(); setCountry(code); }}
-                  style={[styles.chip, country === code && styles.chipOn]}
-                >
-                  <Text style={[styles.chipLabel, country === code && styles.chipLabelOn]}>{name}</Text>
-                </Pressable>
-              ))}
-            </ScrollView>
+            <Pressable accessibilityRole="button" accessibilityLabel={`Country, ${LIVE_COUNTRIES[country]}`}
+              accessibilityState={{ expanded: choosingCountry }} onPress={() => { tap(); setChoosingCountry((value) => !value); }}
+              style={[styles.input, styles.countryButton]}>
+              <Text style={text.label}>{LIVE_COUNTRIES[country]}</Text>
+              <Icon name={choosingCountry ? 'chevron-up' : 'chevron-down'} size={18} color={colors.muted} />
+            </Pressable>
+            {choosingCountry ? (
+              <View style={styles.chips} accessibilityRole="radiogroup">
+                {Object.entries(LIVE_COUNTRIES).map(([code, name]) => (
+                  <Pressable key={code} accessibilityRole="radio" accessibilityState={{ selected: country === code }}
+                    onPress={() => { tap(); setCountry(code); setChoosingCountry(false); }}
+                    style={[styles.chip, country === code && styles.chipOn]}>
+                    <Text style={[styles.chipLabel, country === code && styles.chipLabelOn]}>{name}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            ) : null}
             <TextInput
               value={location.city} onChangeText={(city) => setLocation((value) => ({ ...value, city }))}
               placeholder="City (optional)" placeholderTextColor={colors.muted} accessibilityLabel="City"
@@ -188,14 +197,14 @@ function LiveSettings({ preferences, profileId, close }: {
                 </View>
               </>
             ) : null}
-            {error ? <Text style={text.error} accessibilityRole="alert">{error}</Text> : null}
           </ScrollView>
+          {error ? <Text style={[text.error, styles.sheetError]} accessibilityRole="alert">{error}</Text> : null}
           <View style={styles.sheetFooter}>
             <Button label="Cancel" onPress={close} style={styles.flex} />
             <Button label={saving ? 'Saving…' : 'Save'} variant="light" disabled={saving} onPress={() => void save()} style={styles.flex} />
           </View>
         </SafeAreaView>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
@@ -224,12 +233,16 @@ function Segmented<T extends string>({ options, value, onChange }: {
 }
 
 const styles = StyleSheet.create({
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingTop: 8, paddingBottom: 10 },
-  headingRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  settingsButton: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 40, paddingHorizontal: 12, borderRadius: 8, borderWidth: 1, borderColor: colors.border },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingHorizontal: 12, paddingTop: 8, paddingBottom: 12 },
+  headingRow: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  headingText: { flex: 1 },
+  headerIcon: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 11, backgroundColor: '#E5091426' },
+  title: { color: colors.white, fontSize: 21, fontWeight: '800' },
+  lineupLabel: { color: colors.muted, fontSize: 12 },
+  settingsButton: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, paddingHorizontal: 11, borderRadius: 10, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.panel },
   settingsLabel: { color: colors.white, fontSize: 13, fontWeight: '700' },
   sheetBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: '#000000A6' },
-  sheet: { backgroundColor: colors.panel, borderTopLeftRadius: 16, borderTopRightRadius: 16, maxHeight: '88%' },
+  sheet: { alignSelf: 'center', width: '100%', maxWidth: 560, maxHeight: '94%', backgroundColor: colors.panel, borderTopLeftRadius: 20, borderTopRightRadius: 20 },
   sheetHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 18, paddingTop: 12 },
   sheetBody: { paddingHorizontal: 18, paddingBottom: 12, gap: 10 },
   sectionLabel: { color: colors.white, fontSize: 15, fontWeight: '700', marginTop: 12 },
@@ -240,13 +253,15 @@ const styles = StyleSheet.create({
   segmentLabel: { color: colors.white, fontSize: 14, fontWeight: '700' },
   segmentLabelOn: { color: colors.background },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  chip: { minHeight: 36, paddingHorizontal: 13, borderRadius: 18, borderWidth: 1, borderColor: '#FFFFFF33', justifyContent: 'center' },
+  chip: { minHeight: 44, paddingHorizontal: 13, borderRadius: 22, borderWidth: 1, borderColor: '#FFFFFF33', justifyContent: 'center' },
   chipOn: { backgroundColor: colors.white, borderColor: colors.white },
   chipLabel: { color: colors.muted, fontSize: 13, fontWeight: '700' },
   chipLabelOn: { color: colors.background },
   sheetFooter: { flexDirection: 'row', gap: 10, paddingHorizontal: 18, paddingVertical: 12, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
+  sheetError: { paddingHorizontal: 18, paddingVertical: 6 },
   flex: { flex: 1 },
   input: { minHeight: 46, borderRadius: 8, borderWidth: 1, borderColor: '#FFFFFF33', backgroundColor: '#0000004D', color: colors.white, fontSize: 15, paddingHorizontal: 12 },
+  countryButton: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   inputRow: { flexDirection: 'row', gap: 8 },
   toggleRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8 },
 });

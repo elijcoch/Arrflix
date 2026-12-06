@@ -5,7 +5,7 @@ import {
 } from '@arrflix/shared';
 import {
   ArrowLeft, ChevronDown, ChevronUp, Loader2, Maximize, Minimize, Pause, Play, Radio, RotateCcw,
-  Settings2, SlidersHorizontal, Tv, Volume2, VolumeX, X,
+  Search, Settings2, SlidersHorizontal, Tv, Volume2, VolumeX, X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useDynamicRangeCompression, webAudioHandlesNativeHls } from '../lib/audioCompression';
@@ -25,20 +25,26 @@ export function LiveTvPage({ profile, onProfileSaved }: { profile: Profile; onPr
   const guideKey = JSON.stringify([profile.id, prefs.liveLanguage, prefs.liveMinQuality, prefs.liveHiddenGenres, prefs.liveCountry, prefs.liveIncludeInternational, prefs.liveLocation]);
 
   return (
-    <main id="main-content" tabIndex={-1} className="catalog-container page-top flex h-[calc(100dvh-var(--safe-top))] min-h-[22rem] flex-col pb-[calc(4rem+var(--safe-bottom))] md:pb-4">
-      <div className="mb-4 flex shrink-0 items-center justify-between gap-4">
-        <h1 className="flex items-center gap-3 text-2xl font-bold text-white">
-          <Radio className="h-6 w-6 text-[#E50914]" aria-hidden="true" /> Live TV
-        </h1>
+    <main id="main-content" tabIndex={-1} className="catalog-container page-top flex h-dvh min-h-[25rem] flex-col pb-[calc(4rem+var(--safe-bottom))] md:pb-4">
+      <div className="mb-3 flex shrink-0 items-center justify-between gap-3 md:mb-4">
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-[#E50914]/15 text-[#FF5C66]">
+            <Radio className="size-5" aria-hidden="true" />
+          </div>
+          <div className="min-w-0">
+            <h1 className="text-xl font-bold text-white md:text-2xl">Live TV</h1>
+            <p className="truncate text-xs text-[#B3B3B3]">{LIVE_COUNTRIES[prefs.liveCountry]} · {prefs.liveMinQuality === 'any' ? 'Any quality' : `${prefs.liveMinQuality}+`}</p>
+          </div>
+        </div>
         <button
           type="button"
           onClick={() => setSettingsOpen(true)}
           aria-label="Live TV settings"
           title="Live TV settings"
-          className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded border border-white/15 px-3 text-sm font-semibold text-[#E5E5E5] hover:border-white/50 hover:text-white"
+          className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-xl border border-white/15 bg-[#1C1C1C] px-3 text-sm font-semibold text-[#E5E5E5] hover:border-white/50 hover:text-white"
         >
           <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
-          <span className="hidden sm:inline">{prefs.liveMinQuality === 'any' ? 'Any quality' : `${prefs.liveMinQuality}+`}</span>
+          <span>Settings</span>
         </button>
       </div>
 
@@ -134,13 +140,13 @@ function LiveSettingsDialog({ profile, onClose, onSaved }: {
       ref={dialogRef}
       onClose={onClose}
       aria-labelledby="live-settings-title"
-      className="m-auto w-[min(92vw,30rem)] rounded-lg bg-[#181818] p-0 text-white shadow-2xl backdrop:bg-black/70"
+      className="m-auto max-h-[calc(100dvh-2rem-var(--safe-top)-var(--safe-bottom))] w-[min(94vw,34rem)] overflow-hidden rounded-2xl border border-white/15 bg-[#181818] p-0 text-white shadow-2xl backdrop:bg-black/70 open:flex open:flex-col"
     >
-      <div className="flex items-center justify-between border-b border-white/10 px-5 py-4">
+      <div className="flex shrink-0 items-center justify-between border-b border-white/10 px-4 py-2 sm:px-5">
         <h2 id="live-settings-title" className="text-lg font-bold">Live TV settings</h2>
         <button type="button" onClick={() => dialogRef.current?.close()} aria-label="Close" className="rounded p-2 text-[#B3B3B3] hover:bg-white/10 hover:text-white"><X className="h-5 w-5" aria-hidden="true" /></button>
       </div>
-      <div className="space-y-6 px-5 py-5">
+      <div className="min-h-0 space-y-5 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5">
         <fieldset>
           <legend className="mb-2 text-sm font-semibold">Country</legend>
           <select
@@ -203,9 +209,9 @@ function LiveSettingsDialog({ profile, onClose, onSaved }: {
             </div>
           </fieldset>
         ) : null}
-        {error ? <p role="alert" className="text-sm text-[#E87C03]">{error}</p> : null}
       </div>
-      <div className="flex justify-end gap-2 border-t border-white/10 px-5 py-4">
+      {error ? <p role="alert" className="shrink-0 px-4 pt-2 text-sm text-[#FFA970] sm:px-5">{error}</p> : null}
+      <div className="flex shrink-0 justify-end gap-2 border-t border-white/10 px-4 py-3 sm:px-5">
         <button type="button" onClick={() => dialogRef.current?.close()} className="min-h-11 rounded px-4 text-sm font-semibold text-[#E5E5E5] hover:bg-white/10">Cancel</button>
         <button type="button" onClick={save} disabled={saving} className="min-h-11 rounded bg-white px-5 text-sm font-semibold text-black hover:bg-white/85 disabled:opacity-60">{saving ? 'Saving…' : 'Save'}</button>
       </div>
@@ -302,9 +308,15 @@ function LivePlayer({ profileId, channel, list, onChannel, onClose, compressAudi
   const [fullscreen, setFullscreen] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(true);
   const [panel, setPanel] = useState<'channels' | 'streams' | null>(null);
+  const [channelQuery, setChannelQuery] = useState('');
   const [attempt, setAttempt] = useState(0);
   const hideTimer = useRef<number | null>(null);
   const index = useMemo(() => list.findIndex((entry) => entry.id === channel.id), [channel.id, list]);
+  const visibleChannels = useMemo(() => {
+    const search = channelQuery.trim().toLowerCase();
+    return search ? list.filter(({ name }) => name.toLowerCase().includes(search)) : list;
+  }, [channelQuery, list]);
+  const closePanel = () => { setPanel(null); setChannelQuery(''); };
   useEffect(() => {
     const controller = new AbortController();
     setResolved({ status: 'loading' });
@@ -417,9 +429,12 @@ function LivePlayer({ profileId, channel, list, onChannel, onClose, compressAudi
   const onKeyDown = (event: ReactKeyboardEvent) => {
     showControls();
     if (event.key === 'Escape') {
-      if (panel) setPanel(null);
+      if (panel) closePanel();
       else if (!document.fullscreenElement) onClose();
-    } else if (event.key === ' ' || event.key === 'k') {
+      return;
+    }
+    if (event.target instanceof HTMLInputElement) return;
+    if (event.key === ' ' || event.key === 'k') {
       if (event.key === ' ' && event.target instanceof HTMLElement && event.target.closest('button, input')) return;
       event.preventDefault();
       togglePlay();
@@ -451,6 +466,7 @@ function LivePlayer({ profileId, channel, list, onChannel, onClose, compressAudi
       onKeyDown={onKeyDown}
       onMouseMove={showControls}
       onTouchStart={showControls}
+      onFocusCapture={showControls}
       className={`fixed inset-0 z-[60] bg-black text-white outline-none ${controlsVisible ? '' : 'cursor-none'}`}
     >
       <video
@@ -474,7 +490,7 @@ function LivePlayer({ profileId, channel, list, onChannel, onClose, compressAudi
         <div className="absolute inset-0 flex items-center justify-center bg-black/80 p-6">
           <div className="max-w-sm text-center">
             <p className="text-lg font-semibold">{failure}</p>
-            <div className="mt-4 flex justify-center gap-3">
+            <div className="mt-4 flex flex-wrap justify-center gap-3">
               <button type="button" onClick={() => setAttempt((value) => value + 1)} className="inline-flex min-h-11 items-center gap-2 rounded bg-white px-4 font-semibold text-black hover:bg-white/85">
                 <RotateCcw className="h-4 w-4" aria-hidden="true" /> Try again
               </button>
@@ -486,12 +502,12 @@ function LivePlayer({ profileId, channel, list, onChannel, onClose, compressAudi
         </div>
       ) : null}
 
-      <div className={`pointer-events-none absolute inset-0 flex flex-col justify-between transition-opacity duration-300 ${controlsVisible || paused || panel ? 'opacity-100' : 'opacity-0'}`}>
-        <div className="scrim-top pointer-events-auto flex items-center gap-3 p-4 pb-14">
+      <div className={`pointer-events-none absolute inset-0 flex flex-col justify-between transition-opacity duration-300 has-[:focus-visible]:opacity-100 ${controlsVisible || paused || panel || failure ? 'opacity-100' : 'opacity-0'}`}>
+        <div className="scrim-top pointer-events-auto flex items-center gap-2 pl-[max(.5rem,var(--safe-left))] pr-[max(.5rem,var(--safe-right))] pt-[max(.5rem,var(--safe-top))] pb-10 sm:gap-3 sm:pb-14">
           <button type="button" onClick={onClose} aria-label="Close live TV" className="flex h-11 w-11 items-center justify-center rounded-full hover:bg-white/15">
             <ArrowLeft className="h-6 w-6" aria-hidden="true" />
           </button>
-          {logo ? <img src={logo} alt="" className="h-9 w-14 rounded object-contain" /> : null}
+          {logo ? <img src={logo} alt="" className="h-8 w-10 shrink-0 rounded object-contain sm:h-9 sm:w-14" /> : null}
           <div className="min-w-0 flex-1">
             <p className="flex items-center gap-2 truncate text-lg font-bold">
               <span className="rounded bg-[#E50914] px-1.5 py-0.5 text-[10px] font-bold tracking-wide">LIVE</span>
@@ -501,7 +517,7 @@ function LivePlayer({ profileId, channel, list, onChannel, onClose, compressAudi
           </div>
         </div>
 
-        <div className="scrim-bottom pointer-events-auto flex flex-wrap items-center gap-2 p-4 pt-14">
+        <div className="scrim-bottom pointer-events-auto flex flex-wrap items-center gap-0.5 pl-[max(.5rem,var(--safe-left))] pr-[max(.5rem,var(--safe-right))] pt-10 pb-[max(.5rem,var(--safe-bottom))] sm:gap-2 sm:pt-14">
           <IconAction label={paused ? 'Play' : 'Pause'} onClick={togglePlay}>
             {paused ? <Play className="h-6 w-6" aria-hidden="true" /> : <Pause className="h-6 w-6" aria-hidden="true" />}
           </IconAction>
@@ -521,8 +537,8 @@ function LivePlayer({ profileId, channel, list, onChannel, onClose, compressAudi
           />
           <div className="flex-1" />
           {list.length > 1 ? (
-            <button type="button" onClick={() => setPanel(panel === 'channels' ? null : 'channels')} aria-pressed={panel === 'channels'} className="min-h-11 rounded px-3 text-sm font-semibold hover:bg-white/15">
-              Channels
+            <button type="button" onClick={() => panel === 'channels' ? closePanel() : setPanel('channels')} aria-label="Channels" aria-pressed={panel === 'channels'} className="inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded px-2 text-sm font-semibold hover:bg-white/15">
+              <Tv className="size-5" aria-hidden="true" /><span className="hidden sm:inline">Channels</span>
             </button>
           ) : null}
           {streams.length > 1 ? (
@@ -535,18 +551,25 @@ function LivePlayer({ profileId, channel, list, onChannel, onClose, compressAudi
       </div>
 
       {panel ? (
-        <aside className="absolute bottom-20 right-4 top-20 z-10 flex w-80 max-w-[calc(100%-2rem)] flex-col overflow-hidden rounded-lg border border-white/15 bg-[#181818]/95 shadow-2xl backdrop-blur-md">
+        <aside aria-label={panel === 'channels' ? 'Channels' : 'Streams'} className="absolute right-[max(.5rem,var(--safe-right))] bottom-[calc(3.75rem+var(--safe-bottom))] z-10 flex max-h-[min(32rem,calc(100%-8rem))] w-88 max-w-[calc(100%-1rem-var(--safe-left)-var(--safe-right))] flex-col overflow-hidden rounded-xl border border-white/15 bg-[#181818]/95 shadow-2xl backdrop-blur-md">
           <div className="flex items-center justify-between border-b border-white/10 p-3">
             <p className="text-xs font-bold uppercase tracking-wider text-[#B3B3B3]">{panel === 'channels' ? 'Channels' : 'Streams'}</p>
-            <button type="button" onClick={() => setPanel(null)} aria-label="Close" className="flex h-9 w-9 items-center justify-center rounded hover:bg-white/10"><X className="h-4 w-4" aria-hidden="true" /></button>
+            <button type="button" onClick={closePanel} aria-label="Close panel" className="flex size-11 items-center justify-center rounded-lg hover:bg-white/10"><X className="size-4" aria-hidden="true" /></button>
           </div>
+          {panel === 'channels' && list.length > 6 ? (
+            <label className="mx-3 mt-2 flex shrink-0 items-center gap-2 rounded-lg border border-white/15 px-3 focus-within:border-white/60">
+              <Search className="size-4 shrink-0 text-[#B3B3B3]" aria-hidden="true" />
+              <input type="search" value={channelQuery} onChange={(event) => setChannelQuery(event.target.value)} aria-label="Find a channel" placeholder="Find a channel" className="min-h-11 min-w-0 flex-1 bg-transparent outline-none" />
+            </label>
+          ) : null}
           <div className="overflow-y-auto p-2">
-            {panel === 'channels' ? list.map((entry) => (
+            {panel === 'channels' && !visibleChannels.length ? <p className="p-3 text-sm text-[#B3B3B3]">No matching channels.</p> : null}
+            {panel === 'channels' ? visibleChannels.map((entry) => (
               <button
                 key={entry.id}
                 type="button"
                 aria-current={entry.id === channel.id}
-                onClick={() => { onChannel(entry); setPanel(null); }}
+                onClick={() => { onChannel(entry); closePanel(); }}
                 className={`flex min-h-11 w-full items-center gap-3 rounded px-2 text-left text-sm ${entry.id === channel.id ? 'bg-[#E50914]/20 text-white' : 'text-[#E5E5E5] hover:bg-white/10'}`}
               >
                 {entry.logo ?? entry.poster ? <img src={entry.logo ?? entry.poster ?? ''} alt="" loading="lazy" className="h-7 w-10 shrink-0 rounded object-contain" /> : <Tv className="h-5 w-10 shrink-0 text-white/40" aria-hidden="true" />}

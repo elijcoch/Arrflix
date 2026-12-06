@@ -1,3 +1,4 @@
+import { CATALOG_REFRESH_INTERVAL_MS } from '@arrflix/shared';
 import { useCallback, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { ShelfSkeleton } from '../../components/Catalog';
@@ -44,7 +45,7 @@ export default function BrowseScreen() {
 function CatalogPage({ catalog }: { catalog: BrowseCatalog }) {
   const api = useArrflix();
   const load = useCallback((signal: AbortSignal) => api.browse(catalog, signal), [api, catalog]);
-  const { data, error, refreshing, refresh } = useResource(load);
+  const { data, error, refreshing, refresh } = useResource(load, CATALOG_REFRESH_INTERVAL_MS);
   return (
     <ScrollView
       contentContainerStyle={styles.feed}

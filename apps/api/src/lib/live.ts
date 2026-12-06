@@ -973,7 +973,7 @@ export async function liveResolve(env: AppBindings, channelId: string, prefs: Pl
       format,
       height: height && height > 0 ? height : null,
       codec,
-      relayUrl: `/api/live/relay/${await sealRelay(secret, stream.url, stream.headers, minHeight, format === 'hls')}`,
+      relayUrl: `/api/live/relay/${await sealRelay(secret, stream.url, stream.headers, minHeight, format === 'hls' ? true : undefined)}`,
     };
   }));
   return { channel, streams, filtered, otherLanguage };
@@ -1016,15 +1016,15 @@ export async function relaySecret(env: AppBindings): Promise<CryptoKey> {
   return crypto.subtle.importKey('raw', fromBase64url(row.secret), 'AES-GCM', false, ['encrypt', 'decrypt']);
 }
 
-/** u: upstream URL, h: request headers, q: minimum height, p: playlist, x: expiry. */
+/** u: upstream URL, h: request headers, q: minimum height, p: playlist (omitted for auto-detection), x: expiry. */
 type RelayPayload = { u: string; h?: Record<string, string>; q?: number; p?: boolean; x: number };
 
-async function sealRelay(key: CryptoKey, url: string, headers?: Record<string, string>, minHeight = 0, playlist = false): Promise<string> {
+async function sealRelay(key: CryptoKey, url: string, headers?: Record<string, string>, minHeight = 0, playlist?: boolean): Promise<string> {
   const payload: RelayPayload = {
     u: url,
     ...(headers ? { h: headers } : {}),
     ...(minHeight > 0 ? { q: minHeight } : {}),
-    ...(playlist ? { p: true } : {}),
+    p: playlist,
     x: Math.floor(Date.now() / 1000) + RELAY_TOKEN_TTL_SECONDS,
   };
   const iv = crypto.getRandomValues(new Uint8Array(12));
@@ -1196,7 +1196,7 @@ export function filterVariants(lines: string[], minHeight: number): string[] {
 
 /** Rewrite every URI in an HLS playlist to go through the relay with the same headers. */
 export async function rewritePlaylist(key: CryptoKey, text: string, playlistUrl: string, headers?: Record<string, string>, minHeight = 0): Promise<string> {
-  const relay = async (uri: string, playlist = false) => {
+  const relay = async (uri: string, playlist?: boolean) => {
     const absolute = liveHttpUrl(uri, playlistUrl).toString();
     return `/api/live/relay/${await sealRelay(key, absolute, headersForUrl(headers, playlistUrl, absolute), minHeight, playlist)}`;
   };
@@ -1211,13 +1211,16 @@ export async function rewritePlaylist(key: CryptoKey, text: string, playlistUrl:
     if (!line.startsWith('#')) {
       const playlist = nextIsPlaylist;
       nextIsPlaylist = false;
-      return relay(line, playlist);
+      return relay(line, playlist ? true : undefined);
     }
     if (MASTER_VARIANT.test(line)) nextIsPlaylist = true;
     if (!/^#EXT-X-/.test(line)) return line;
     let offset = 0;
     const parts: string[] = [];
-    const playlist = /^#EXT-X-(MEDIA|I-FRAME-STREAM-INF|RENDITION-REPORT):/.test(line);
+    // CDNs can return raw HLS keys with the playlist MIME type.
+    const playlist = /^#EXT-X-(KEY|SESSION-KEY):/.test(line) ? false
+      : /^#EXT-X-(MEDIA|I-FRAME-STREAM-INF|RENDITION-REPORT):/.test(line) ? true
+      : undefined;
     for (const match of line.matchAll(/\bURI="([^"]+)"/g)) {
       parts.push(line.slice(offset, match.index), `URI="${await relay(match[1]!, playlist)}"`);
       offset = match.index + match[0].length;
@@ -1253,7 +1256,7 @@ export async function relayResponse(env: AppBindings, token: string, range: stri
       'X-Content-Type-Options': 'nosniff',
       'Content-Security-Policy': "default-src 'none'; sandbox",
     });
-    if (payload.p || PLAYLIST_TYPE.test(type) || /\.m3u8?$/i.test(new URL(finalUrl).pathname)) {
+    if (payload.p ?? (PLAYLIST_TYPE.test(type) || /\.m3u8?$/i.test(new URL(finalUrl).pathname))) {
       const text = await readLimited(upstream, PLAYLIST_MAX_BYTES, true);
       if (!text.trimStart().startsWith('#EXTM3U')) throw new LiveError('The channel returned an invalid playlist.');
       out.set('Content-Type', 'application/vnd.apple.mpegurl');

@@ -81,6 +81,14 @@ export interface LiveGuideRow {
   programmes: [LiveProgramme, ...LiveProgramme[]];
 }
 
+/** The programme to highlight in a channel list for the selected time window. */
+export function liveGuideProgramme(programmes: LiveGuideRow['programmes'], from: number, now: number): LiveProgramme {
+  const at = now >= from && now < from + LIVE_GUIDE_WINDOW_MS ? now : from;
+  return programmes.find(({ startsAt, endsAt }) => startsAt <= at && at < endsAt)
+    ?? programmes.find(({ startsAt }) => startsAt >= at)
+    ?? programmes[0];
+}
+
 export interface LiveGuideResponse {
   startsAt: number;
   endsAt: number;

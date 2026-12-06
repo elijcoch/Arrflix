@@ -122,6 +122,7 @@ export function makeApi(login: Login, access: ProfileAccess | null, onExpired?: 
     method?: 'GET' | 'POST' | 'DELETE' | 'PUT' | 'PATCH';
     body?: object;
     signal?: AbortSignal;
+    revalidate?: boolean;
   }): Promise<T> {
     const url = new URL(`${login.server}/api/${path}`);
     const headers = new Headers({ Accept: 'application/json' });
@@ -129,6 +130,7 @@ export function makeApi(login: Login, access: ProfileAccess | null, onExpired?: 
     if (profileId) headers.set('X-Profile-Id', profileId);
     if (access?.unlockToken) headers.set('X-Profile-Unlock', access.unlockToken);
     if (options?.body) headers.set('Content-Type', 'application/json');
+    if (options?.revalidate) headers.set('Cache-Control', 'no-cache');
 
     const response = await fetch(url.toString(), {
       method: options?.method ?? 'GET',
@@ -163,7 +165,7 @@ export function makeApi(login: Login, access: ProfileAccess | null, onExpired?: 
     loginKind: login.kind,
     authHeaders,
     session: () => request<AuthSession>('auth/me'),
-    browse: (catalog: BrowseCatalog, signal?: AbortSignal) => request<CatalogResponse>(`tmdb/${catalog}`, { signal }),
+    browse: (catalog: BrowseCatalog, signal?: AbortSignal) => request<CatalogResponse>(`tmdb/${catalog}`, { signal, revalidate: true }),
     updatePreferences: (id: string, preferences: Partial<PlaybackPreferences>) => request<{ profile: Profile }>(
       `profiles/${encodeURIComponent(id)}`, { method: 'PATCH', body: { preferences } },
     ),
@@ -204,7 +206,7 @@ export function makeApi(login: Login, access: ProfileAccess | null, onExpired?: 
     updatePin: (id: string, body: ProfilePinUpdate) => request<{ profile: Profile }>(
       `profiles/${encodeURIComponent(id)}/pin`, { method: 'PUT', body },
     ),
-    catalog: (signal?: AbortSignal) => request<CatalogResponse>('tmdb/home', { signal }),
+    catalog: (signal?: AbortSignal) => request<CatalogResponse>('tmdb/home', { signal, revalidate: true }),
     search: (query: string, page: number, signal?: AbortSignal) => request<SearchResponse>(
       `tmdb/search?${new URLSearchParams({ q: query, page: String(page) })}`, { signal },
     ),

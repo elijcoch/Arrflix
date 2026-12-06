@@ -1,6 +1,6 @@
 import type { StreamSource } from '@arrflix/shared';
 import { useMemo, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Icon, IconButton, colors, tap, text } from './ui';
 
@@ -8,22 +8,26 @@ type Option = { id: string; label: string; note?: string; badges?: Badge[]; sele
 type Badge = { label: string; tone: 'ready' | 'download' | 'cast' | 'warning' };
 export type OptionFilter = { id: string; label: string; matches(optionId: string): boolean };
 
-export function PlayerOptions({ title, options, filters, close }: {
+export function PlayerOptions({ title, options, filters, searchPlaceholder, close }: {
   title: string;
   options: Option[];
   /** Quick filters shown as chips; only filters that match at least one option appear. */
   filters?: OptionFilter[];
+  searchPlaceholder?: string;
   close(): void;
 }) {
   const [filterId, setFilterId] = useState('all');
+  const [query, setQuery] = useState('');
   const available = useMemo(
     () => (filters ?? []).filter((filter) => options.some((option) => filter.matches(option.id))),
     [filters, options],
   );
   const active = available.find((filter) => filter.id === filterId);
-  const visible = active
+  const filtered = active
     ? options.filter((option) => active.matches(option.id) || (active.id !== 'castable' && option.selected))
     : options;
+  const search = query.trim().toLowerCase();
+  const visible = search ? filtered.filter(({ label }) => label.toLowerCase().includes(search)) : filtered;
 
   return (
     <Modal
@@ -40,6 +44,13 @@ export function PlayerOptions({ title, options, filters, close }: {
             <Text style={text.heading} accessibilityRole="header">{title}</Text>
             <IconButton icon="close" label={`Close ${title}`} onPress={close} />
           </View>
+          {searchPlaceholder ? (
+            <View style={styles.search}>
+              <Icon name="search" size={17} color={colors.muted} />
+              <TextInput style={styles.searchInput} value={query} onChangeText={setQuery} accessibilityLabel={searchPlaceholder}
+                placeholder={searchPlaceholder} placeholderTextColor={colors.muted} returnKeyType="search" />
+            </View>
+          ) : null}
           {available.length > 1 && options.length > 4 ? (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterRow} contentContainerStyle={styles.filters}>
               {[{ id: 'all', label: `All ${options.length}` }, ...available].map((filter) => {
@@ -58,7 +69,8 @@ export function PlayerOptions({ title, options, filters, close }: {
               })}
             </ScrollView>
           ) : null}
-          <ScrollView showsVerticalScrollIndicator={false}>
+          <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+            {search && !visible.length ? <Text style={styles.noOptions}>No matching channels.</Text> : null}
             {visible.map((option) => (
               <Pressable
                 key={option.id}
@@ -138,6 +150,9 @@ const styles = StyleSheet.create({
   backdrop: { flex: 1, backgroundColor: '#000000AD', justifyContent: 'flex-end', paddingHorizontal: 14 },
   sheet: { width: '100%', maxWidth: 640, maxHeight: '86%', alignSelf: 'center', backgroundColor: colors.panel, borderRadius: 19, marginBottom: 8, position: 'relative', zIndex: 1 },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 12, paddingLeft: 17 },
+  search: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, marginBottom: 10, paddingHorizontal: 10, borderWidth: 1, borderColor: colors.border, borderRadius: 10 },
+  searchInput: { flex: 1, minHeight: 44, fontSize: 16, color: colors.white },
+  noOptions: { color: colors.muted, paddingHorizontal: 16, paddingBottom: 14 },
   filterRow: { flexGrow: 0, flexShrink: 0 },
   filters: { gap: 8, paddingHorizontal: 17, paddingBottom: 10, alignItems: 'center' },
   chip: { minHeight: 34, paddingHorizontal: 14, borderRadius: 17, borderWidth: 1, borderColor: colors.border, justifyContent: 'center' },

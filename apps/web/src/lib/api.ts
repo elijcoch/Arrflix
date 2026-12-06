@@ -249,12 +249,13 @@ export const api = {
     ),
 
   // TMDB Catalogs
-  getCatalog: (tab: 'home' | 'anime' | 'movies' | 'tv', profileId?: string) => {
+  getCatalog: (tab: 'home' | 'anime' | 'movies' | 'tv', profileId?: string, signal?: AbortSignal) => {
     const qs = profileId ? `?profileId=${encodeURIComponent(profileId)}` : '';
     const path = `/api/tmdb/${tab}${qs}`;
+    const init: RequestInit = { cache: 'no-cache', signal };
     return profileId
-      ? requestProfileJson<CatalogResponse>(profileId, path)
-      : requestJson<CatalogResponse>(path);
+      ? requestProfileJson<CatalogResponse>(profileId, path, init)
+      : requestJson<CatalogResponse>(path, init);
   },
   searchCatalog: (query: string, profileId?: string, page = 1) => {
     const params = new URLSearchParams({ q: query, page: String(page) });

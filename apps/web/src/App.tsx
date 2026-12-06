@@ -1,12 +1,13 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type {
-  AuthSession,
-  CatalogResponse,
-  MediaDetails,
-  MediaItem,
-  MyListItem,
-  Profile,
-  WatchHistoryItem,
+import {
+  CATALOG_REFRESH_INTERVAL_MS,
+  type AuthSession,
+  type CatalogResponse,
+  type MediaDetails,
+  type MediaItem,
+  type MyListItem,
+  type Profile,
+  type WatchHistoryItem,
 } from '@arrflix/shared';
 import { SplashBackdrop, WordmarkLogo } from './components/BrandMark';
 import { HeroBillboard, HeroSkeleton } from './components/HeroBillboard';
@@ -327,21 +328,42 @@ export function App() {
     void loadMyList(profileId);
   }, [profileId, loadHistory, loadMyList]);
 
-  // Load catalog when tab or profile changes
   useEffect(() => {
     if (!profileId || activeTab === 'my-list' || activeTab === 'admin' || activeTab === 'live') return;
-    let active = true;
-    api
-      .getCatalog(activeTab, profileId)
-      .then((res) => {
-        if (active) setCatalogResult({ key: catalogKey, data: res });
-      })
-      .catch(() => {
-        if (active) setCatalogResult({ key: catalogKey, error: true });
-      });
+    const controller = new AbortController();
+    const { signal } = controller;
+    let pending = false;
+    let lastAttempt = 0;
+    const refresh = () => {
+      if (pending) return;
+      pending = true;
+      lastAttempt = Date.now();
+      void api.getCatalog(activeTab, profileId, signal)
+        .then((data) => {
+          if (!signal.aborted) setCatalogResult({ key: catalogKey, data });
+        })
+        .catch((error: unknown) => {
+          if (signal.aborted) return;
+          const accessDenied = error instanceof ApiError && (error.status === 401 || error.status === 403);
+          setCatalogResult((previous) => !accessDenied && previous?.key === catalogKey && 'data' in previous
+            ? previous
+            : { key: catalogKey, error: true });
+        })
+        .finally(() => { pending = false; });
+    };
+    const refreshIfDue = () => {
+      if (document.visibilityState === 'visible' && Date.now() - lastAttempt >= CATALOG_REFRESH_INTERVAL_MS) refresh();
+    };
 
+    refresh();
+    const timer = window.setInterval(refreshIfDue, CATALOG_REFRESH_INTERVAL_MS);
+    document.addEventListener('visibilitychange', refreshIfDue);
+    window.addEventListener('focus', refreshIfDue);
     return () => {
-      active = false;
+      controller.abort();
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshIfDue);
+      window.removeEventListener('focus', refreshIfDue);
     };
   }, [profileId, activeTab, catalogKey]);
 

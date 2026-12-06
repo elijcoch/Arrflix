@@ -42,6 +42,7 @@ export default function LiveChannelScreen() {
 function ChannelLineup({ api, initialId, close }: { api: ArrflixApi; initialId: string; close(): void }) {
   const [channelId, setChannelId] = useState(initialId);
   const [attempt, setAttempt] = useState(0);
+  const [channelsOpen, setChannelsOpen] = useState(false);
   const list = liveChannelList(api);
   const index = list.findIndex((channel) => channel.id === channelId);
   const step = index >= 0 && list.length > 1 ? (by: number) => {
@@ -50,15 +51,25 @@ function ChannelLineup({ api, initialId, close }: { api: ArrflixApi; initialId: 
   } : undefined;
 
   return (
-    <LiveChannel
-      key={`${channelId}:${attempt}`}
-      api={api}
-      channelId={channelId}
-      fallback={list[index]}
-      close={close}
-      step={step}
-      retry={() => setAttempt((value) => value + 1)}
-    />
+    <>
+      <LiveChannel
+        key={`${channelId}:${attempt}`}
+        api={api}
+        channelId={channelId}
+        fallback={list[index]}
+        close={close}
+        step={step}
+        openChannels={step ? () => setChannelsOpen(true) : undefined}
+        retry={() => setAttempt((value) => value + 1)}
+      />
+      {channelsOpen ? (
+        <PlayerOptions title="Channels" searchPlaceholder={list.length > 6 ? 'Find a channel' : undefined}
+          close={() => setChannelsOpen(false)}
+          options={list.map(({ id, name, local }) => ({
+            id, label: name, note: local ? 'Local' : undefined, selected: id === channelId, onPress: () => setChannelId(id),
+          }))} />
+      ) : null}
+    </>
   );
 }
 
@@ -66,9 +77,10 @@ type ChannelActions = {
   close(): void;
   retry(): void;
   step?(by: number): void;
+  openChannels?(): void;
 };
 
-function LiveChannel({ api, channelId, fallback, close, step, retry }: ChannelActions & {
+function LiveChannel({ api, channelId, fallback, close, step, openChannels, retry }: ChannelActions & {
   api: ArrflixApi;
   channelId: string;
   fallback?: LiveChannel;
@@ -87,8 +99,8 @@ function LiveChannel({ api, channelId, fallback, close, step, retry }: ChannelAc
   const name = fallback?.name ?? 'Live TV';
   if (!channelId) return <PlaybackError name={name} message="Choose a live channel." close={close} />;
   if (result?.api === api) {
-    if ('error' in result) return <PlaybackError name={name} message={result.error} close={close} step={step} retry={retry} />;
-    return <ResolvedChannel api={api} data={result.data} close={close} step={step} retry={retry} />;
+    if ('error' in result) return <PlaybackError name={name} message={result.error} close={close} openChannels={openChannels} retry={retry} />;
+    return <ResolvedChannel api={api} data={result.data} close={close} step={step} openChannels={openChannels} retry={retry} />;
   }
   return (
     <View style={styles.video}>
@@ -98,7 +110,7 @@ function LiveChannel({ api, channelId, fallback, close, step, retry }: ChannelAc
   );
 }
 
-function PlaybackError({ name, message, close, retry, step }: Partial<ChannelActions> & {
+function PlaybackError({ name, message, close, retry, openChannels }: Partial<ChannelActions> & {
   name: string; message: string; close(): void;
 }) {
   return (
@@ -106,13 +118,13 @@ function PlaybackError({ name, message, close, retry, step }: Partial<ChannelAct
       <Text style={text.heading} accessibilityRole="header">{name}</Text>
       <Text style={[text.body, styles.message]}>{message}</Text>
       {retry ? <Button label="Try again" icon="refresh" variant="light" onPress={retry} style={styles.wide} /> : null}
-      {step ? <Button label="Next channel" icon="chevron-forward" onPress={() => step(1)} style={styles.wide} /> : null}
+      {openChannels ? <Button label="Channels" icon="list" onPress={openChannels} style={styles.wide} /> : null}
       <Button label="Close" icon="close" onPress={close} style={styles.wide} />
     </View>
   );
 }
 
-function ResolvedChannel({ api, data, close, retry, step }: ChannelActions & { api: ArrflixApi; data: LiveResolveResponse }) {
+function ResolvedChannel({ api, data, close, retry, step, openChannels }: ChannelActions & { api: ArrflixApi; data: LiveResolveResponse }) {
   const { channel, streams } = data;
   const [selection, setSelection] = useState({ index: 0, revision: 0, failed: new Set<number>() });
   const [menu, setMenu] = useState(false);
@@ -129,7 +141,7 @@ function ResolvedChannel({ api, data, close, retry, step }: ChannelActions & { a
   }, [revision, streams]);
 
   if (!stream) {
-    return <PlaybackError name={channel.name} message="This channel isn’t playing right now." close={close} step={step} retry={retry} />;
+    return <PlaybackError name={channel.name} message="This channel isn’t playing right now." close={close} openChannels={openChannels} retry={retry} />;
   }
   return (
     <>
@@ -140,6 +152,7 @@ function ResolvedChannel({ api, data, close, retry, step }: ChannelActions & { a
         stream={stream}
         close={close}
         step={step}
+        openChannels={openChannels}
         openStreams={streams.length > 1 ? () => setMenu(true) : undefined}
         onFailure={failStream}
       />
@@ -181,9 +194,9 @@ function sourceFor(api: ArrflixApi, stream: LiveStream): VideoSource {
   };
 }
 
-function LivePlayback({ api, name, stream, close, step, openStreams, onFailure }: {
+function LivePlayback({ api, name, stream, close, step, openChannels, openStreams, onFailure }: {
   api: ArrflixApi; name: string; stream: LiveStream; close(): void; step?(by: number): void;
-  openStreams?(): void; onFailure(): void;
+  openChannels?(): void; openStreams?(): void; onFailure(): void;
 }) {
   const { prepareManifest, profile } = useSession();
   const player = useVideoPlayer(null, (instance) => {
@@ -257,6 +270,7 @@ function LivePlayback({ api, name, stream, close, step, openStreams, onFailure }
           <>
             <IconButton icon="chevron-up" label="Previous channel" onPress={() => step(-1)} />
             <IconButton icon="chevron-down" label="Next channel" onPress={() => step(1)} />
+            {openChannels ? <IconButton icon="list" label="Channels" onPress={openChannels} /> : null}
           </>
         ) : undefined}
       />

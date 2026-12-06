@@ -1,3 +1,4 @@
+import { CATALOG_REFRESH_INTERVAL_MS } from '@arrflix/shared';
 import { Image } from 'expo-image';
 import { useCallback } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
@@ -12,15 +13,16 @@ const wordmark = require('../../../../web/public/assets/wordmark.png');
 
 export default function HomeScreen() {
   const api = useArrflix();
-  const load = useCallback(async (signal: AbortSignal) => {
-    const [catalog, history, saved] = await Promise.all([
-      api.catalog(signal), api.continueWatching(signal), api.myList(signal),
-    ]);
-    return { catalog, history: history.items.map(fromSaved), saved: saved.items.map(fromSaved) };
+  const loadPersonalRows = useCallback(async (signal: AbortSignal) => {
+    const [history, saved] = await Promise.all([api.continueWatching(signal), api.myList(signal)]);
+    return { history: history.items.map(fromSaved), saved: saved.items.map(fromSaved) };
   }, [api]);
-  const { data, error, refreshing, refresh } = useResource(load);
-  const hero = data?.catalog.hero;
-  const heroResume = hero ? data?.history.find((item) => item.id === hero.id && item.mediaType === hero.mediaType) : undefined;
+  const catalog = useResource(api.catalog, CATALOG_REFRESH_INTERVAL_MS);
+  const personal = useResource(loadPersonalRows);
+  const refresh = () => { catalog.refresh(); personal.refresh(); };
+  const hero = catalog.data?.hero;
+  const heroResume = hero ? personal.data?.history.find((item) => item.id === hero.id && item.mediaType === hero.mediaType) : undefined;
+  const error = catalog.error ?? personal.error;
 
   return (
     <Screen>
@@ -30,17 +32,17 @@ export default function HomeScreen() {
       <ScrollView
         contentContainerStyle={styles.feed}
         showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={!!data && refreshing} onRefresh={refresh} tintColor={colors.white} colors={[colors.red]} progressBackgroundColor={colors.panel} />}
+        refreshControl={<RefreshControl refreshing={!!catalog.data && (catalog.refreshing || personal.refreshing)} onRefresh={refresh} tintColor={colors.white} colors={[colors.red]} progressBackgroundColor={colors.panel} />}
       >
         {hero ? <Hero item={hero} resume={heroResume} /> : null}
         {error ? <Empty title="Couldn’t refresh Home" message={error} action={refresh} /> : null}
-        {data ? (
+        {catalog.data ? (
           <CatalogRows
-            catalog={data.catalog}
-            before={[{ title: 'Continue Watching', items: data.history }]}
-            after={[{ title: 'My List', items: data.saved, position: 3 }]}
+            catalog={catalog.data}
+            before={[{ title: 'Continue Watching', items: personal.data?.history ?? [] }]}
+            after={[{ title: 'My List', items: personal.data?.saved ?? [], position: 3 }]}
           />
-        ) : !error ? <><ShelfSkeleton /><ShelfSkeleton /><ShelfSkeleton /></> : null}
+        ) : !catalog.error ? <><ShelfSkeleton /><ShelfSkeleton /><ShelfSkeleton /></> : null}
       </ScrollView>
     </Screen>
   );
